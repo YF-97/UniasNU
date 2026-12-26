@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: BSD-2-Clause-Patent
+// Xiaomi Pad 6S Pro · UnixNU. Multi-line sysctl parsing lives in Sheng.h.
+{
+  schema: 1,
+  device: { symbol: "ipad.landscape" },
+  hardware: {
+    cluster_names: ["1× X3", "4× A7xx", "3× A510"],
+    gpu_name: "Adreno 740",
+    brightness: { iokit: "AppleARMBacklight", key: "IODisplayParameters/brightness" },
+    network_classes: { ShengEthernet: "wifi", ShengWifiInterface: "wifi" },
+  },
+  default_prefs: {
+    RefreshIntervalSec: 5, ShowPowerOnBattery: true, BarNetDualStacked: true,
+    "ShowControl.reverse-mouse": false, "ShowControl.reverse-trackpad": false,
+    "ShowControl.keep-awake": false, ShowPanelBootSwitch: false, ExpandAllDetails: true,
+  },
+}

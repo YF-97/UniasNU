@@ -1,0 +1,26 @@
+<!-- SPDX-License-Identifier: BSD-2-Clause-Patent -->
+# Unias NU
+
+Community companion for [UniXNU-sheng](https://github.com/UniXNU/UniXNU-sheng) on Xiaomi Pad 6S Pro. Independently maintained. Requires ShengBattery and the corresponding kernel metrics.
+
+A compact menu bar monitor for the Xiaomi Pad 6S Pro (sheng) running the ARM64 macOS port. Adapted by [@yf-97](https://github.com/YF-97) from [ErhaiStatus](https://github.com/yzddmr6/ErhaiStatus) by yzddmr6 and contributors.
+
+[中文](README.md) · [License](LICENSE)
+
+![Light appearance](docs/preview/light.png) ![Dark appearance](docs/preview/dark.png)
+
+These examples use synthetic data. From left to right, the five columns show CPU, GPU, memory, network rates and power. Upload is above download. Purple indicates an enabled system proxy. The panel can check a configured IPv4 loopback listener locally. This does not prove that traffic goes through the proxy.
+
+The lightning bolt fills with battery level. Green means external power and blue means battery power. Watts show input when plugged in. On battery, the monitor uses SystemLoad if available, otherwise it estimates draw from battery voltage and discharge current. A fresh gauge reading may take around a minute after unplugging.
+
+## Install
+
+Download the sheng arm64 ZIP and SHA256SUMS.txt from Releases. Verify with `shasum -a 256 -c SHA256SUMS.txt`, unzip and move UniasNU.app to Applications. The build is ad-hoc signed and has no Apple notarization. You can build locally from source. The app requires the device port's ShengBattery and kern.unixnu_* diagnostics for hardware-specific readings. Android is unsupported.
+
+Click for details or right-click to customize. The default refresh interval is five seconds with the panel closed and one second with it open. The GPU column is optional. Value tinting is off by default.
+
+## Build on macOS
+
+Install Command Line Tools and Python 3, then run `bash build.sh` and `bash tests/run`. Run `bash release.sh` to generate the ARM64 ZIP and checksums locally. The workflow in this repository only runs on manual dispatch.
+
+Distributed under [BSD-2-Clause-Patent](LICENSE). The original copyright and licensing terms are included in the app bundle.
