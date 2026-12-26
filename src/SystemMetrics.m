@@ -3,6 +3,7 @@
 // The menu bar reads Mach host counters, 64-bit NET_RT_IFLIST2 byte counters and AppleSmartBattery; the panel's
 // details are read only while it shows them.
 #import "SystemMetrics.h"
+#import "NUTrace.h"
 #import "StatusFormat.h"
 #include <CoreGraphics/CoreGraphics.h>
 #include <IOKit/IOKitLib.h>
@@ -99,6 +100,8 @@ static BOOL readLimit(ErhaiSource *source, double *value, NSUInteger index) {
     uint64_t _totalMemBytes;
 
     BOOL _havePrevCpu;
+    NUTicks _coreTicks[8];
+    natural_t _lastCount;
     uint64_t _prevUser;
     uint64_t _prevNice;
     uint64_t _prevSys;
@@ -245,17 +248,32 @@ static BOOL readLimit(ErhaiSource *source, double *value, NSUInteger index) {
     return kind;
 }
 
+- (BOOL)isSheng { return _sheng; }
+
 - (ErhaiCpuSample)sampleCpu {
     ErhaiCpuSample out = {0};
     natural_t cpuCount = 0;
     processor_info_array_t cpuInfo = NULL;
     mach_msg_type_number_t numCpuInfo = 0;
     kern_return_t kr = host_processor_info(_host, PROCESSOR_CPU_LOAD_INFO, &cpuCount, &cpuInfo, &numCpuInfo);
-    if (kr != KERN_SUCCESS || !cpuInfo || cpuCount == 0) return out;
+    if (kr != KERN_SUCCESS || !cpuInfo || cpuCount == 0 || numCpuInfo / CPU_STATE_MAX != cpuCount) {
+        if (cpuInfo) vm_deallocate(mach_task_self(), (vm_address_t)cpuInfo, numCpuInfo * sizeof(integer_t));
+        _havePrevCpu = NO;
+        return out;
+    }
+    if (_lastCount != cpuCount) _havePrevCpu = NO;
+    _lastCount = cpuCount;
+    out.logicalCount = cpuCount;
 
     uint64_t user = 0, nice = 0, sys = 0, idle = 0;
     for (natural_t i = 0; i < cpuCount; ++i) {
         const integer_t *ticks = &cpuInfo[(size_t)i * CPU_STATE_MAX];
+        if (cpuCount == 8) {
+            NUTicks t = {(uint32_t)ticks[CPU_STATE_USER],(uint32_t)ticks[CPU_STATE_SYSTEM],
+                         (uint32_t)ticks[CPU_STATE_NICE],(uint32_t)ticks[CPU_STATE_IDLE]};
+            out.corePercent[i] = _havePrevCpu ? nuBusyPercent(_coreTicks[i],t) : NAN;
+            _coreTicks[i] = t;
+        }
         user += (uint32_t)ticks[CPU_STATE_USER];
         nice += (uint32_t)ticks[CPU_STATE_NICE];
         sys  += (uint32_t)ticks[CPU_STATE_SYSTEM];
@@ -264,9 +282,9 @@ static BOOL readLimit(ErhaiSource *source, double *value, NSUInteger index) {
     vm_deallocate(mach_task_self(), (vm_address_t)cpuInfo, (vm_size_t)numCpuInfo * sizeof(integer_t));
 
     if (_havePrevCpu) {
-        uint64_t dUser = (user - _prevUser) + (nice - _prevNice);
-        uint64_t dSys  = sys - _prevSys;
-        uint64_t dIdle = idle - _prevIdle;
+        uint64_t dUser = (uint64_t)(uint32_t)(user - _prevUser) + (uint32_t)(nice - _prevNice);
+        uint64_t dSys  = (uint32_t)(sys - _prevSys);
+        uint64_t dIdle = (uint32_t)(idle - _prevIdle);
         uint64_t dTot  = dUser + dSys + dIdle;
         if (dTot == 0) {
             return _lastCpuSample;
@@ -574,7 +592,8 @@ static BOOL readLimit(ErhaiSource *source, double *value, NSUInteger index) {
         out.gpuIrqActive = [_gpuIrq read:&irq] && irq != 0;
         out.gpuTempValid = [_gpuTemp read:&out.gpuTempC];
         out.skinTempValid = [_skinTemp read:&out.skinTempC];
-
+    }
+    if (what & (ErhaiDetailHardware | ErhaiDetailScreen)) {
         if (!_displayRead) [self readDisplay];
         out.displayValid = _displayValid;
         out.displayWidthPx = _displayWidthPx;
@@ -582,6 +601,8 @@ static BOOL readLimit(ErhaiSource *source, double *value, NSUInteger index) {
         out.displayRefreshHz = _displayRefreshHz;
         double hz = 0;
         if ([_refreshRate read:&hz] && hz > 0) out.displayRefreshHz = hz;
+    }
+    if (what & ErhaiDetailHardware) {
         out.brightnessValid = [_brightness read:&out.brightnessPct];
 
         struct statfs fs;
@@ -646,6 +667,12 @@ static BOOL readLimit(ErhaiSource *source, double *value, NSUInteger index) {
         // 65535 is the gauge's "not known".
         if (regInt(batt, @"AvgTimeToFull", &ttf) && ttf > 0 && ttf < 65535) out.timeToFullMin = (unsigned)ttf;
         if (regInt(batt, @"AvgTimeToEmpty", &tte) && tte > 0 && tte < 65535) out.timeToEmptyMin = (unsigned)tte;
+        // ShengBattery publishes TimeRemaining in minutes; the direction follows IsCharging.
+        int64_t mins = 0;
+        if (_sheng && regInt(batt, @kIOPMPSTimeRemainingKey, &mins) && mins>0 && mins<65535) {
+            if (out.online && out.charging && !out.timeToFullMin) out.timeToFullMin = (unsigned)mins;
+            if (!out.online && !out.timeToEmptyMin) out.timeToEmptyMin = (unsigned)mins;
+        }
         // Health: the full charge capacity over the design capacity, in mAh. Apple silicon publishes MaxCapacity as
         // a percentage, so the mAh is NominalChargeCapacity or AppleRawMaxCapacity there.
         if (out.batteryInstalled && !_designCapacity) regInt(batt, @kIOPMPSDesignCapacityKey, &_designCapacity);
@@ -701,11 +728,13 @@ static BOOL readLimit(ErhaiSource *source, double *value, NSUInteger index) {
             out.inputMa = ma;
             pin = ((int64_t)mv * ma + 500) / 1000;
             hasPin = YES;
+            out.inputEstimated = YES;
         }
     }
     out.inputKnown = hasPin && pin >= 0;
     if (_sheng && adapterWatts > 0 && adapterWatts <= 300)
         out.ratedW = (int)adapterWatts;
+    out.batteryWattsKnown = !out.waitingLoad && (hasBatt || (out.voltageMv > 0 && out.amperageMa != 0));
     out.batteryW = hasBatt ? (double)pbatt / 1000.0 : (double)out.voltageMv * out.amperageMa / 1e6;
     if (out.online) out.inputW = out.inputKnown ? (double)pin / 1000.0 : 0;
     out.loadW = load > 0 ? (double)load / 1000.0 : (!out.online && out.batteryW < 0 ? -out.batteryW : 0.0);

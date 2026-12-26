@@ -2,6 +2,14 @@
 #include "Sheng.h"
 #include <assert.h>
 int main(void) {
+    double cores[8]={0};
+    const char *ok="version=1 available=1 busy_valid=1 age_ns=90150\ncpu_busy_pm=0,120,250,342,462,247,853,1000\n";
+    assert(nuCoreSnapshot(ok,cores) && cores[0]==0 && cores[3]==34.2 && cores[7]==100);
+    assert(!nuCoreSnapshot("version=1 available=1 busy_valid=0 age_ns=9\ncpu_busy_pm=1,2,3,4,5,6,7,8",cores));
+    assert(!nuCoreSnapshot("version=1 available=1 busy_valid=1 age_ns=3000000000\ncpu_busy_pm=1,2,3,4,5,6,7,8",cores));
+    assert(!nuCoreSnapshot("version=1 available=1 busy_valid=1 age_ns=5\ncpu_busy_pm=1,2,3,4,5,6,7",cores));
+    assert(!nuCoreSnapshot("version=1 available=1 busy_valid=1 age_ns=5\ncpu_busy_pm=1,2,3,4,5,6,7,1001",cores));
+    assert(cores[7]==100);
     int v,i;
     NuGauge g={0};
     assert(nuGaugeReady(&g,1,1894,0));

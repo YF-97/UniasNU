@@ -179,3 +179,35 @@
 "about.nuOriginal" = "原始專案與原作者";
 "about.nuChanges" = "個人修改與維護";
 "about.nuWork" = "適配驍龍 8 Gen 2 的頻率、溫度和功耗讀數，新增雙行選單列與系統代理提示。";
+
+/* Sheng live overview */
+"live.overview" = "總覽";
+"live.detail" = "詳細參數";
+"live.custom" = "自訂";
+"live.power" = "整機功耗";
+"live.estimate" = "整機功耗 · 估算";
+"live.input" = "輸入功率";
+"live.inputEst" = "輸入功率 · 估算";
+"live.peak" = "峰值";
+"live.battery" = "電池淨功率";
+"live.cell" = "電芯溫度";
+"live.health" = "電池健康度";
+"live.supply" = "外接電源";
+"live.onBattery" = "電池供電";
+"live.waiting" = "等候讀數";
+"live.cpu" = "處理器";
+"live.small" = "能效核";
+"live.medium" = "效能核";
+"live.large" = "超大核";
+"live.ram" = "記憶體";
+"live.display" = "更新率";
+"live.network" = "網路";
+"live.range" = "切換功率曲線時間範圍";
+"live.one" = "1 分鐘";
+"live.five" = "5 分鐘";
+"live.toggle" = "展開或收合電池資料";
+"live.charge" = "正在充電";
+"live.missing" = "暫無資料";
+"live.cpuWait" = "等候八核取樣";
+"live.snapshot" = "處理器 · 驅動快照";
+"live.mean" = "平均";

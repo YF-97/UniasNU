@@ -13,9 +13,13 @@ These examples use synthetic data. From left to right, the five columns show CPU
 
 The lightning bolt fills with battery level. Green means external power and blue means battery power. Watts show input when plugged in. On battery, the monitor uses SystemLoad if available, otherwise it estimates draw from battery voltage and discharge current. A fresh gauge reading may take around a minute after unplugging.
 
+## 0.2.0 preview
+
+On devices exposing ShengBattery, the new overview groups eight cores by hardware cluster. Tap the time span for a one- or five-minute window. Tap the power heading for battery details. The grid button in Details returns to Overview. Inspired by the information layout of [PhotonTray](https://github.com/Wlenk/PhotonTray), independently implemented with the existing native collectors and AppKit. Previous performance numbers apply to 0.1.0 only.
+
 ## Install
 
-Download the sheng arm64 ZIP and SHA256SUMS.txt from Releases. Verify with `shasum -a 256 -c SHA256SUMS.txt`, unzip and move UniasNU.app to Applications. The build is ad-hoc signed and has no Apple notarization. You can build locally from source. The app requires the device port's ShengBattery and kern.unixnu_* diagnostics for hardware-specific readings. Android is unsupported.
+Download the sheng arm64 ZIP and SHA256SUMS.txt from [GitHub Releases](https://github.com/YF-97/UniasNU/releases/tag/v0.2.0). This preview has passed automated tests on the development Mac. Testing on the tablet is pending. Verify with `shasum -a 256 -c SHA256SUMS.txt`, quit the previous version, then unzip into a separate folder and open UniasNU.app. The build is ad-hoc signed and has no Apple notarization. You can build locally from source. The app requires the device port's ShengBattery and kern.unixnu_* diagnostics for hardware-specific readings. Android is unsupported.
 
 Click for details or right-click to customize. The default refresh interval is five seconds with the panel closed and one second with it open. The GPU column is optional. Value tinting is off by default.
 

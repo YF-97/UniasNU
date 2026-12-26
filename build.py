@@ -18,7 +18,7 @@ REPOSITORY = 'yzddmr6/ErhaiStatus'
 MIN_MACOS = '14.0'
 LANGUAGES = ('en', 'zh-Hans', 'zh-Hant')
 SOURCES = ('Registry', 'Prefs', 'Profile', 'SystemMetrics', 'Controls', 'BootSwitch', 'UpdateChecker', 'MenuBarRenderer',
-           'StatusPopoverView', 'main')
+           'StatusPopoverView', 'NUOverviewView', 'main')
 FRAMEWORKS = ('AppKit', 'Foundation', 'CoreFoundation', 'CoreGraphics', 'QuartzCore', 'CoreServices',
               'ApplicationServices', 'IOKit', 'ServiceManagement', 'SystemConfiguration')
 

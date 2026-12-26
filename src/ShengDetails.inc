@@ -5,6 +5,7 @@ static void nuDetails(ErhaiPanelDetails *out, ErhaiDetail what) {
         nuField(buf,"available=",1) == 1 && nuField(buf,"version=",1) == 1) {
         const char *domains[] = {"d2 cpus=7 ", "d1 cpus=3-6 ", "d0 cpus=0-2 "};
         out->clusterCount = 3;
+        out->coreSnapshotValid = nuCoreSnapshot(buf,out->coreSnapshot);
         for (unsigned i=0; i<3; ++i) {
             const char *line = nuLine(buf, domains[i]);
             ErhaiClusterInfo *c = &out->clusters[i];
@@ -34,6 +35,8 @@ static void nuDetails(ErhaiPanelDetails *out, ErhaiDetail what) {
         }
         if (end) *end = '\n';
     }
-    int busy = nuField(nuLine(buf,"[gpu dcvs] "),"busy=",100);
+    const char *dcvs = nuLine(buf,"[gpu dcvs] ");
+    out->gpuLevel = nuField(dcvs,"level=",8);
+    int busy = nuField(dcvs,"busy=",100);
     if (busy >= 0) { out->gpuBusyValid = YES; out->gpuBusy = busy; }
 }

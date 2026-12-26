@@ -26,6 +26,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy, nullable) NSString *gpuName;
 @property (nonatomic, copy, nullable) NSString *kernelRelease;
 @property (nonatomic) BOOL hasBootSwitch;
+@property (nonatomic) BOOL sheng;
 @property (nonatomic) BOOL showsLaunchAtLogin;
 @property (nonatomic, copy) NSArray<ErhaiControl *> *controls;
 @end
@@ -47,6 +48,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 @property (nonatomic, weak, nullable) id<ErhaiStatusPopoverDelegate> delegate;
 @property (nonatomic, weak, nullable) NSPopover *owningPopover;
+@property (nonatomic, copy, nullable) void (^requestVisibleDetails)(void);
 @property (nonatomic, assign, getter=isCustomizeMode) BOOL customizeMode;
 // Whether all parameters show now; the preference only sets it at launch.
 @property (nonatomic, assign) BOOL expanded;
@@ -56,6 +58,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 // After the store changed.
 - (void)prefsChanged;
+- (void)recordPower:(ErhaiPowerSample)power at:(double)seconds;
+- (void)resetPowerHistory;
 
 // What the visible cards need from a details sample.
 - (ErhaiDetail)detailsNeeded;

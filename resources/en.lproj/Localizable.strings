@@ -179,3 +179,35 @@
 "about.nuOriginal" = "Original project and author";
 "about.nuChanges" = "Adaptation and maintenance";
 "about.nuWork" = "Added Snapdragon 8 Gen 2 clocks, temperatures and power readings, a two-row menu bar and system proxy status.";
+
+/* Sheng live overview */
+"live.overview" = "Overview";
+"live.detail" = "Details";
+"live.custom" = "Customize";
+"live.power" = "System power";
+"live.estimate" = "Est. system draw";
+"live.input" = "Power in";
+"live.inputEst" = "Est. power in";
+"live.peak" = "Peak";
+"live.battery" = "Battery net";
+"live.cell" = "Battery temp";
+"live.health" = "Health";
+"live.supply" = "Plugged in";
+"live.onBattery" = "On battery";
+"live.waiting" = "Waiting";
+"live.cpu" = "Processor";
+"live.small" = "Efficiency";
+"live.medium" = "Performance";
+"live.large" = "Prime";
+"live.ram" = "Memory";
+"live.display" = "Refresh";
+"live.network" = "Network";
+"live.range" = "Toggle power history interval";
+"live.one" = "1 min";
+"live.five" = "5 min";
+"live.toggle" = "Show or hide battery metrics";
+"live.charge" = "Charging";
+"live.missing" = "Unavailable";
+"live.cpuWait" = "Waiting for 8-core sample";
+"live.snapshot" = "CPU · Snapshot";
+"live.mean" = "Avg";

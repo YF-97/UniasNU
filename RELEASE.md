@@ -1,28 +1,22 @@
-# Unias NU v0.1.0 · 小米平板 6S Pro 首个预览版
+# Unias NU 0.2.0 · 小米平板 6S Pro 预览版
 
-为小米平板 6S Pro 的 [UniXNU-sheng](https://github.com/UniXNU/UniXNU-sheng) 移植环境开发的社区配套工具，由 YF-97 独立维护。读数依赖 ShengBattery 和对应的内核接口。
+适用于搭载 UniXNU macOS 且有 ShengBattery 的小米平板 6S Pro。普通 Mac 沿用原面板。无需刷机或更改双系统引导。
 
-在运行 macOS 的小米平板 6S Pro 上，从菜单栏就能看到 CPU、GPU、内存、网速和功率。点击可查看三簇频率与温度、电池健康、充电输入和屏幕状态。
+## 这次更新了什么
 
-### 这版做了什么
+- 八核按 3 + 4 + 1 分组，集中显示 CPU 负载、频率、温度、GPU 忙碌率、调频挡位、内存和网络。
+- 功率曲线可切换最近 1 分钟和 5 分钟，显示均值和峰值。接电时显示输入功率，电池供电时显示整机功耗或估算值。切换数据来源后重新记录。
+- 沿用原有采样定时器，保留详细参数和自定义设置。监控数据只在内存里保留，应用不改充电策略和驱动。
 
-- 为骁龙 8 Gen 2 和 Adreno 740 接入设备驱动数据。五列共 148 pt，隐藏 GPU 后为 118 pt。
-- 负载图标按占用率变色，可让数字保持系统文字颜色。闪电按电量填充，也能切换为百分比。
-- 网速上排上传、下排下载。开启系统代理后，网速变紫，Wi-Fi 详情显示代理地址。端口可达只说明本机服务响应。
-- 分开显示适配器标称功率、实时输入与电芯净功率。拔电后等待新的放电样本，再显示功耗估算。
+[查看深浅色预览](https://github.com/YF-97/UniasNU/blob/v0.2.0/docs/preview/overview.png) · [读数说明及复测建议](https://github.com/YF-97/UniasNU/blob/v0.2.0/docs/OVERVIEW.md) · [上一版 v0.1.0](https://github.com/YF-97/UniasNU/releases/tag/v0.1.0)
 
-### 实机短测
+## 如何试用
 
-开启全部五列后，面板关闭 90 秒的平均 CPU 占用约为单核 0.07%，RSS 中位数 65 MiB。单独展开复测 45 秒，平均占用约为单核 1.75%，RSS 中位数 118 MiB。第一次展开时曾观察到约 312 MiB 的短时峰值，尚未确定原因。仓库 docs/PERFORMANCE.md 提供完整记录。这些数字仅代表本台设备的短时测量。
+1. 将 ZIP 和 SHA256SUMS.txt 放在同一目录，在该目录运行 `shasum -a 256 -c SHA256SUMS.txt` 核对。
+2. 保留旧版并先退出，解压到单独文件夹打开 UniasNU.app。此版本为本地临时签名，未经 Apple 公证。
+3. 左键看总览，点功率标题展开，点时间范围可在最近 1 分钟和 5 分钟之间切换。右下角进入详细参数，右上角四格图标回总览。右键可自定义。
+4. 想回旧版，退出试用版并重新打开旧版即可。
 
-### 安装和限制
+预览图使用示例数据。本版已通过开发机编译和自动测试，尚待平板实测。0.1.0 的 CPU 和内存数字不能直接用于本版。
 
-适用于小米平板 6S Pro（sheng）的 ARM64 macOS 移植环境。下载 **UniasNU-v0.1.0-sheng-arm64.zip** 和 **SHA256SUMS.txt**，在同一目录执行 `shasum -a 256 -c SHA256SUMS.txt`，核对通过后解压并将应用移入「应用程序」。
-
-本版使用本地临时签名，未经 Apple 公证。系统可能限制首次启动，也可从源码运行 `bash build.sh` 自行构建。无需单独安装原版或复制配置文件。
-
-拔电后驱动可能需要约一分钟才提供新数据，此时显示 `--`。估算功率未经外接仪表校准。不同移植版本的接口可能有差异。请在反馈中注明系统版本、移植版本、供电状态与复现步骤，截图前请遮挡 IP 和代理地址。
-
-感谢 [@yzddmr6](https://github.com/yzddmr6) 和 [ErhaiStatus](https://github.com/yzddmr6/ErhaiStatus) 贡献者。小米平板适配与维护由 [@yf-97](https://github.com/YF-97) 完成。许可为 BSD-2-Clause-Patent。
-
-本次附件使用 macOS 26.2 SDK 从源码重新构建。上述短测来自平板上的原构建，尚未对重编译附件做平板复测。常规测试通过，构建机上的 AddressSanitizer 初始化未完成。
+基于 yzddmr6 和贡献者的 [ErhaiStatus](https://github.com/yzddmr6/ErhaiStatus)，由 [YF-97](https://github.com/YF-97/UniasNU) 适配。沿用 BSD-2-Clause-Patent。信息展示参考 [PhotonTray](https://github.com/Wlenk/PhotonTray)。

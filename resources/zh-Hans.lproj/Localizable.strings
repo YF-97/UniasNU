@@ -179,3 +179,35 @@
 "about.nuOriginal" = "原项目与原作者";
 "about.nuChanges" = "个人修改与维护";
 "about.nuWork" = "适配骁龙 8 Gen 2 的频率、温度和功耗读数，新增双行菜单栏与系统代理提示。";
+
+/* Sheng live overview */
+"live.overview" = "总览";
+"live.detail" = "详细参数";
+"live.custom" = "自定义";
+"live.power" = "整机功耗";
+"live.estimate" = "整机功耗 · 估算";
+"live.input" = "输入功率";
+"live.inputEst" = "输入功率 · 估算";
+"live.peak" = "峰值";
+"live.battery" = "电池净功率";
+"live.cell" = "电芯温度";
+"live.health" = "电池健康";
+"live.supply" = "外接电源";
+"live.onBattery" = "电池供电";
+"live.waiting" = "等待读数";
+"live.cpu" = "处理器";
+"live.small" = "能效核";
+"live.medium" = "性能核";
+"live.large" = "超大核";
+"live.ram" = "内存";
+"live.display" = "刷新率";
+"live.network" = "网络";
+"live.range" = "切换功率曲线时间范围";
+"live.one" = "1 分钟";
+"live.five" = "5 分钟";
+"live.toggle" = "展开或收起电池数据";
+"live.charge" = "正在充电";
+"live.missing" = "暂无数据";
+"live.cpuWait" = "等待八核采样";
+"live.snapshot" = "处理器 · 驱动快照";
+"live.mean" = "平均";

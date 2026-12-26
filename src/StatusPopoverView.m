@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 // Apple Control Center–style Bento popover implementation for ErhaiStatus.
 #import "StatusPopoverView.h"
+#import "NUOverviewView.h"
 #import "StatusFormat.h"
 #include <math.h>
 #include <string.h>
@@ -944,6 +945,7 @@ static void appendSmoothCurve(CGContextRef ctx, const CGPoint pts[kErhaiSparklin
                         controls:(NSArray<ErhaiControl *> *)controls {
     ErhaiPanelModel *m = [[ErhaiPanelModel alloc] init];
     ErhaiPowerSample power = [metrics readPowerFull:NO];
+    m.sheng = metrics.isSheng;
     m.deviceName = metrics.machineName;
     m.deviceSymbol = profile.deviceSymbol ?: (power.valid && power.batteryInstalled ? @"laptopcomputer"
                                                                                       : @"desktopcomputer");
@@ -993,6 +995,9 @@ static const ErhaiFlagBox kPanelBoxes[] = {
 };
 
 @implementation ErhaiStatusPopoverController {
+    NUOverviewView *_overview;
+    ErhaiCircleIconButton *_backOverview;
+    BOOL _classic;
     ErhaiPanelModel *_model;
     ErhaiPrefStore *_store;
 
@@ -1108,6 +1113,15 @@ static const ErhaiFlagBox kPanelBoxes[] = {
     self = [super initWithNibName:nil bundle:nil];
     if (!self) return nil;
     _model = model;
+    if (model.sheng) {
+        _overview = [[NUOverviewView alloc] initWithFrame:NSZeroRect];
+        _overview.osLabel = model.macOSLabel;
+        __weak typeof(self) weakSelf = self;
+        _overview.onDetails = ^{ [weakSelf showClassic:YES]; };
+        _overview.onResize = ^{ [weakSelf relayout]; };
+        _overview.onCustomize = ^{ weakSelf.customizeMode=YES; };
+        _overview.onMenu = ^(NSView *sender){ [weakSelf.delegate popoverRequestShowMoreMenuFromView:sender]; };
+    }
     _store = store;
     _expanded = store.prefs.flags[ErhaiFlagExpandByDefault];
     _batteryInstalled = YES;
@@ -1127,6 +1141,15 @@ static const ErhaiFlagBox kPanelBoxes[] = {
     [_effectView addSubview:_container];
 
     [self buildHeader];
+    if (_overview) {
+        [_container addSubview:_overview];
+        _backOverview = [[ErhaiCircleIconButton alloc] initWithFrame:NSMakeRect(kInnerWidth-60,6,26,26)
+            symbolName:@"square.grid.2x2" pointSize:13];
+        _backOverview.toolTip = L(@"live.overview");
+        __weak typeof(self) weakSelf = self;
+        _backOverview.onAction = ^(NSView *sender){ (void)sender; [weakSelf showClassic:NO]; };
+        [_headerRow addSubview:_backOverview];
+    }
     [self buildDashboard];
     [self buildCustomize];
     [self syncCustomize];
@@ -1547,6 +1570,20 @@ static NSTextField *addLabel(NSView *parent, NSFont *font, NSColor *color, NSTex
 
 #pragma mark - Layout
 
+- (void)showClassic:(BOOL)classic {
+    _classic=classic;
+    if (self.requestVisibleDetails) self.requestVisibleDetails();
+    [self relayout];
+}
+
+- (void)recordPower:(ErhaiPowerSample)power at:(double)seconds {
+    if (_store.prefs.flags[ErhaiFlagPanelPower]) [_overview recordPower:power at:seconds];
+}
+
+- (void)resetPowerHistory { [_overview resetHistory]; }
+
+- (BOOL)overviewVisible { return _overview && !_classic && !_customizeMode; }
+
 - (void)setCustomizeMode:(BOOL)customizeMode {
     if (_customizeMode == customizeMode) return;
     _customizeMode = customizeMode;
@@ -1563,12 +1600,20 @@ static NSTextField *addLabel(NSView *parent, NSFont *font, NSColor *color, NSTex
 
 // Stacks the visible cards, each laid out by its own method, and sizes the popover to them.
 - (void)relayout {
+    BOOL live = [self overviewVisible];
+    _overview.hidden = !live;
+    _headerRow.hidden = live;
+    _backOverview.hidden = _customizeMode;
     [self layoutHeader];
-    CGFloat bodyH = _customizeMode ? [self layoutCustomize] : [self layoutDashboard];
-    _dashboardGroup.hidden = _customizeMode;
+    CGFloat bodyH = live ? 0 : (_customizeMode ? [self layoutCustomize] : [self layoutDashboard]);
+    _dashboardGroup.hidden = _customizeMode || live;
     _customizeGroup.hidden = !_customizeMode;
-    (_customizeMode ? _customizeGroup : _dashboardGroup).frame = NSMakeRect(kPadX, kContentTop, kInnerWidth, bodyH);
+    if (!live) (_customizeMode ? _customizeGroup : _dashboardGroup).frame = NSMakeRect(kPadX, kContentTop, kInnerWidth, bodyH);
     NSSize size = NSMakeSize(kPopoverWidth, kContentTop + bodyH + kPadX);
+    if (live) {
+        size.height = [_overview arrange:_store.prefs];
+        _overview.frame = NSMakeRect(0,0,kPopoverWidth,size.height);
+    }
     // NSPopover resizes its window and content view itself; resizing the content view first leaves it believing the
     // size already matches, so expanding would clip the top.
     self.preferredContentSize = size;
@@ -1743,6 +1788,10 @@ static NSTextField *addLabel(NSView *parent, NSFont *font, NSColor *color, NSTex
 - (ErhaiDetail)detailsNeeded {
     if (_customizeMode) return 0;
     ErhaiPrefs prefs = _store.prefs;
+    if ([self overviewVisible]) {
+        return ErhaiDetailScreen | (prefs.flags[ErhaiFlagPanelCompute] ?
+            ErhaiDetailClusters | ErhaiDetailCpuTemp | ErhaiDetailGPU : 0);
+    }
     ErhaiAvailable available = _available;
     ErhaiDetail d = 0;
     if (prefs.flags[ErhaiFlagPanelCompute]) {
@@ -1892,6 +1941,10 @@ static NSBitmapImageRep *bitmap(NSSize size, CGFloat scale) {
                 power:(ErhaiPowerSample)power
          thermalState:(NSProcessInfoThermalState)thermalState {
     if (!self.isViewLoaded) return;
+    if ([self overviewVisible]) {
+        [_overview refresh:cpu memory:mem network:net details:details power:power];
+        return;
+    }
     BOOL reshape = details.available != _available;
     _available = details.available;
     reshape |= [self refreshCpu:cpu history:cpuHistory count:cpuCount details:details];

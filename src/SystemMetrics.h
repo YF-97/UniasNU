@@ -9,6 +9,8 @@ typedef struct {
     double totalPercent;
     double userPercent;
     double systemPercent;
+    unsigned logicalCount;
+    double corePercent[8]; // CPU0...7 on sheng, NAN when there was no interval
 } ErhaiCpuSample;
 
 typedef struct {
@@ -57,6 +59,7 @@ typedef NS_OPTIONS(uint32_t, ErhaiDetail) {
     ErhaiDetailAddresses = 1u << 4,
     ErhaiDetailSpeedLimit = 1u << 5,
     ErhaiDetailGPU = 1u << 7,
+    ErhaiDetailScreen = 1u << 8,
     ErhaiDetailHardware = 1u << 6,
 };
 
@@ -89,6 +92,9 @@ typedef struct {
     char address[16];
     char proxy[384];
 
+    BOOL coreSnapshotValid;
+    double coreSnapshot[8];
+    int gpuLevel; // DCVS vote, not a measured clock
     BOOL gpuIrqActive;
     BOOL gpuBusyValid;
     int gpuBusy;
@@ -138,7 +144,7 @@ typedef struct {
     // Watts: from the charger, drawn by the system and into the battery
     // (negative while it discharges); 0 when unknown.
     int fullMah, designMah, ratedW;
-    BOOL inputKnown;
+    BOOL inputKnown, inputEstimated, batteryWattsKnown;
     double inputW;
     BOOL estimatedLoad, waitingLoad;
     unsigned sampleAge;
@@ -153,6 +159,8 @@ NS_ASSUME_NONNULL_BEGIN
 @interface ErhaiMetricsCollector : NSObject
 
 - (instancetype)initWithProfile:(ErhaiProfile *)profile;
+
+@property (nonatomic, readonly) BOOL isSheng;
 
 // What does not change while the app runs.
 @property (nonatomic, readonly, copy) NSString *machineName;

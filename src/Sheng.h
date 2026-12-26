@@ -70,3 +70,22 @@ static inline int nuDischarge(const char *line, int *mv, int *ma) {
     *ma = -nuField(line,"ma=-",20000);
     return *mv >= 2500 && *ma < 0;
 }
+
+// CPU frequency snapshot v1 records one per-mille value per logical CPU.
+// Only fall back to a complete, recent interval. No mixing of sample windows.
+static inline int nuCoreSnapshot(const char *buf, double cores[8]) {
+    const char *p = nuLine(buf, "cpu_busy_pm=");
+    if (!p || nuField(buf,"version=",1)!=1 || nuField(buf,"available=",1)!=1 ||
+        nuField(buf,"busy_valid=",1)!=1 || nuField(buf,"age_ns=",2000000000)<0) return 0;
+    double result[8];
+    for (int i=0; i<8; i++) {
+        if (*p<'0' || *p>'9') return 0;
+        char *end;
+        long value = strtol(p,&end,10);
+        if (value>1000 || (i<7 ? *end!=',' : (*end!='\n' && *end!='\0'))) return 0;
+        result[i] = value/10.;
+        p=end+1;
+    }
+    memcpy(cores,result,sizeof result);
+    return 1;
+}

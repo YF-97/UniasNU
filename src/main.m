@@ -92,6 +92,7 @@ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
         initWithModel:[ErhaiPanelModel modelWithProfile:_profile metrics:_metrics controls:_controls] store:_store];
     _popoverController.delegate = self;
     __weak typeof(self) weakSelf = self;
+    _popoverController.requestVisibleDetails = ^{ [weakSelf refreshVisibleDetails]; };
     for (ErhaiControl *control in _controls) {
         control.onChange = ^{
             [weakSelf controlChanged];
@@ -157,7 +158,7 @@ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
     _cpu = [_metrics sampleCpu];
     _mem = [_metrics sampleMemory];
     _net = [_metrics sampleNetwork];
-    _power = [_metrics readPowerFull:NO];
+    _power = [self samplePower:NO];
     [self pushNetSparklineSample];
     [self updateStatusBarImage];
     [self updateActiveSubscriptions];
@@ -225,13 +226,27 @@ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
     });
 }
 
+// Switching pages should not reset the CPU or throughput sampling interval.
+- (void)refreshVisibleDetails {
+    if (!_popoverOpen || [self isSuspended]) return;
+    _details = [_metrics sampleDetails:[_popoverController detailsNeeded] |
+        (_store.prefs.flags[ErhaiFlagBarGPU] ? ErhaiDetailGPU : 0) primaryInterface:_net.primaryInterface];
+    [self refreshPopoverTelemetry];
+}
+
+- (ErhaiPowerSample)samplePower:(BOOL)full {
+    ErhaiPowerSample sample = [_metrics readPowerFull:full];
+    [_popoverController recordPower:sample at:NSProcessInfo.processInfo.systemUptime];
+    return sample;
+}
+
 - (void)sampleAllForPanel {
     _cpu = [_metrics sampleCpu];
     _mem = [_metrics sampleMemory];
     _net = [_metrics sampleNetwork];
     _details = [_metrics sampleDetails:[_popoverController detailsNeeded] |
         (_store.prefs.flags[ErhaiFlagBarGPU] ? ErhaiDetailGPU : 0) primaryInterface:_net.primaryInterface];
-    _power = [_metrics readPowerFull:YES];
+    _power = [self samplePower:YES];
     _thermalState = [NSProcessInfo processInfo].thermalState;
     [self pushCpuSparklineSample];
     [self pushNetSparklineSample];
@@ -504,6 +519,7 @@ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
 }
 
 - (void)stopAllTimersAndPowerSources {
+    [_popoverController resetPowerHistory];
     [_launchOpenTimer invalidate];
     _launchOpenTimer = nil;
     [_idleTimer invalidate];
@@ -582,7 +598,7 @@ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
 
 - (void)resumeAfterWake {
     if ([self isSuspended]) return;
-    _power = [_metrics readPowerFull:_popoverOpen];
+    _power = [self samplePower:_popoverOpen];
     _cpu = [_metrics sampleCpu];
     _mem = [_metrics sampleMemory];
     _net = [_metrics sampleNetwork];
@@ -617,7 +633,7 @@ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
 
 - (void)handleLimitedPowerEvent {
     if ([self isSuspended]) return;
-    _power = [_metrics readPowerFull:_popoverOpen];
+    _power = [self samplePower:_popoverOpen];
     [self updateActiveSubscriptions];
     [self updateStatusBarImage];
     if (_popoverOpen) {
@@ -644,7 +660,7 @@ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
         _net = [_metrics sampleNetwork];
         [self pushNetSparklineSample];
     }
-    if ([self powerInBar]) _power = [_metrics readPowerFull:_popoverOpen];
+    if ([self powerInBar]) _power = [self samplePower:_popoverOpen];
 }
 
 - (void)tickPopoverOpen:(NSTimer *)timer {
