@@ -211,3 +211,16 @@
 "live.cpuWait" = "等待八核采样";
 "live.snapshot" = "处理器 · 驱动快照";
 "live.mean" = "平均";
+
+"unified.model" = "架构";
+"unified.level" = "档位";
+"unified.buffers" = "缓冲区";
+"unified.peak" = "历史峰值";
+"unified.flow" = "整机功耗";
+"unified.minute" = "近1分钟";
+"unified.cores" = "8核";
+"unified.loss" = "估算（含转换损耗）";
+"unified.temp" = "温度";
+"unified.in" = "充入电池";
+"unified.out" = "电池供电";
+"unified.inputMinute" = "输入 · 近1分钟";

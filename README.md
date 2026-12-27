@@ -7,11 +7,9 @@
 
 [English](README.en.md) · [发布说明](RELEASE.md) · [使用与构建](使用说明.md) · [0.1.0 历史实测](docs/PERFORMANCE.md)
 
-## 0.2.0 预览版
+## 0.2.2 单面板
 
-![深浅色总览，示例数据](docs/preview/overview.png)
-
-在检测到 ShengBattery 的平板上，左键打开总览。点时间切换 1 分钟或 5 分钟，点功率标题展开电池读数。点「详细参数」回到原面板，点右上角方格回总览。右键自定义沿用原有开关。显示设置中的刷新率不能代替游戏帧率。
+点菜单栏直接进入统一面板。处理器卡按超大核、性能核、能效核显示各核负载、簇频率和温度。下方 GPU 与内存并排，刷新率在硬件与系统中。电源卡合并输入、电池净功率、整机估算和最近一分钟均值及峰值，收起详情仍留在同一面板。
 
 参考 [PhotonTray](https://github.com/Wlenk/PhotonTray) 的信息组织方式。界面和统计使用本项目的 AppKit 实现，不链接 PhotonCore 或 PhotonTrayUI。详见[采样说明](docs/OVERVIEW.md)。
 
@@ -38,11 +36,11 @@
 
 ## 安装
 
-1. 从 [GitHub Releases](https://github.com/YF-97/UniasNU/releases/tag/v0.2.0) 下载  `UniasNU-v0.2.0-sheng-arm64.zip` 及 `SHA256SUMS.txt`。在下载目录执行 `shasum -a 256 -c SHA256SUMS.txt`。
+1. 从 [GitHub Releases](https://github.com/YF-97/UniasNU/releases) 下载  `UniasNU-v0.2.2-sheng-arm64.zip` 及 `SHA256SUMS.txt`。在下载目录执行 `shasum -a 256 -c SHA256SUMS.txt`。
 2. 先退出并保留旧版，将本版解压到单独文件夹，打开 `UniasNU.app`。首次运行可能受到系统安全策略限制。本包为本地临时签名，未经 Apple 公证，可自行审阅源码后构建。
 3. 从菜单栏打开。默认每 5 秒刷新，面板展开后每秒刷新。登录启动默认关闭。卸载时先右键退出，再移除应用。
 
-本版面向小米平板 6S Pro 的 ARM64 macOS 移植环境，已通过开发机自动测试，尚待平板实测。完整读数需要 ShengBattery 驱动和 `kern.unixnu_*` 接口。原生 Android 无法运行。macOS 14 是编译目标下限，未对其他设备或系统版本做兼容性承诺。
+本版面向小米平板 6S Pro 的 ARM64 macOS 移植环境，已在平板验证接电状态与界面布局。完整读数需要 ShengBattery 驱动和 `kern.unixnu_*` 接口。原生 Android 无法运行。macOS 14 是编译目标下限，未对其他设备或系统版本做兼容性承诺。
 
 ## 如何理解读数
 

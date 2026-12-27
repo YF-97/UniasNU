@@ -94,6 +94,8 @@ typedef struct {
 
     BOOL coreSnapshotValid;
     double coreSnapshot[8];
+    BOOL boValid;
+    int boLive, boPeak;
     int gpuLevel; // DCVS vote, not a measured clock
     BOOL gpuIrqActive;
     BOOL gpuBusyValid;

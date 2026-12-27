@@ -35,6 +35,10 @@ static void nuDetails(ErhaiPanelDetails *out, ErhaiDetail what) {
         }
         if (end) *end = '\n';
     }
+    const char *bo=nuLine(buf,"[bo memory] ");
+    out->boLive=nuField(bo,"live_mib=",131072);
+    out->boPeak=nuField(bo,"peak_mib=",131072);
+    out->boValid=out->boLive>=0 && out->boPeak>=out->boLive;
     const char *dcvs = nuLine(buf,"[gpu dcvs] ");
     out->gpuLevel = nuField(dcvs,"level=",8);
     int busy = nuField(dcvs,"busy=",100);

@@ -19,6 +19,7 @@ static ErhaiPanelModel *model(ErhaiProfile *profile, ErhaiPrefStore *prefs) {
     ErhaiMetricsCollector *metrics = [[ErhaiMetricsCollector alloc] initWithProfile:profile];
     ErhaiPanelModel *m = [ErhaiPanelModel modelWithProfile:profile metrics:metrics
                                                   controls:ErhaiMakeControls(profile, prefs)];
+    m.sheng = NO;
     m.deviceName = @"Tablet Pro";
     m.macOSLabel = @"macOS 27.2.1";
     m.platformVersion = @"0.14.0";
@@ -113,7 +114,7 @@ static void assertInside(NSView *view, NSView *parent) {
     assert(NSContainsRect(parent.bounds, view.frame));
 }
 
-// The visible rows of a card's details stack 17 points apart inside the card.
+// The visible rows of a card's details stack 16 points apart inside the card.
 static void assertRows(NSView *list, NSView *card) {
     if (list.hidden) return;
     assert(NSMaxY(list.frame) <= NSHeight(card.frame));
@@ -122,7 +123,7 @@ static void assertRows(NSView *list, NSView *card) {
         if (row.hidden || ![row isKindOfClass:[NSTextField class]]) continue;
         assertInside(row, list);
         if (!NSIsEmptyRect(previous) && NSMinY(row.frame) != NSMinY(previous)) {
-            assert(NSMinY(row.frame) == NSMinY(previous) + 17.0);
+            assert(NSMinY(row.frame) == NSMinY(previous) + 16.0);
         }
         previous = row.frame;
     }
@@ -263,6 +264,33 @@ int main(void) {
         assert(NSEqualSizes(root.frame.size, dashboard));
         assert(NSEqualPoints(root.frame.origin, customize.origin));
         assert(NSEqualRects(container.frame, root.bounds));
+
+        ErhaiPanelModel *device=model(profile,prefs);
+        device.sheng=YES;
+        ErhaiStatusPopoverController *unified=[[ErhaiStatusPopoverController alloc] initWithModel:device store:prefs];
+        (void)unified.view;
+        unified.expanded=YES;
+        feed(unified,12,0,1);
+        NSView *processor=[unified valueForKey:@"cpuCard"];
+        NSView *graphics=[unified valueForKey:@"gpuCard"];
+        NSView *memory=[unified valueForKey:@"memCard"];
+        assert(NSWidth(processor.frame)==336 && NSMaxY(processor.frame)<NSMinY(graphics.frame));
+        assert(NSMinY(graphics.frame)==NSMinY(memory.frame) && NSMaxX(graphics.frame)<NSMinX(memory.frame));
+        assertRows([unified valueForKey:@"gpuRows"],graphics);
+
+        [unified fitHeight:480 resetScroll:YES];
+        NSScrollView *scroll=[unified valueForKey:@"scroll"];
+        NSView *header=[unified valueForKey:@"headerRow"];
+        assert(NSHeight(unified.view.frame)==480 && scroll.hasVerticalScroller);
+        assert(NSMaxY(header.frame)<=NSMinY(scroll.frame));
+        NSRect top=header.frame;
+        [scroll.documentView scrollPoint:NSMakePoint(0,2000)];
+        assert(NSMaxY(scroll.documentVisibleRect)>=NSHeight([scroll.documentView frame])-1);
+        assert(NSEqualRects(header.frame,top));
+        [unified fitHeight:480 resetScroll:YES];
+        assert(NSMinY(scroll.documentVisibleRect)==0);
+        [unified fitHeight:1300 resetScroll:NO];
+        assert(!scroll.hasVerticalScroller);
 
         // When hosted in an NSPopover, relayout must drive NSPopover.contentSize without
         // mutating the content view frame directly (which prevents NSPopover from growing

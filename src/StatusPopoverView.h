@@ -48,9 +48,9 @@ NS_ASSUME_NONNULL_BEGIN
 
 @property (nonatomic, weak, nullable) id<ErhaiStatusPopoverDelegate> delegate;
 @property (nonatomic, weak, nullable) NSPopover *owningPopover;
-@property (nonatomic, copy, nullable) void (^requestVisibleDetails)(void);
 @property (nonatomic, assign, getter=isCustomizeMode) BOOL customizeMode;
 // Whether all parameters show now; the preference only sets it at launch.
+- (void)fitHeight:(CGFloat)height resetScroll:(BOOL)reset;
 @property (nonatomic, assign) BOOL expanded;
 @property (nonatomic, assign) BOOL launchAtLogin;
 

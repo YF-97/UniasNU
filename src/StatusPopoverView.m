@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 // Apple Control Center–style Bento popover implementation for ErhaiStatus.
 #import "StatusPopoverView.h"
-#import "NUOverviewView.h"
 #import "StatusFormat.h"
+#import "NUTrace.h"
+#include <sys/sysctl.h>
 #include <math.h>
 #include <string.h>
 
@@ -19,10 +20,10 @@ enum {
     kTitleX = 30,
     kHeaderTop = 12,
     kContentTop = 60,
-    kRowPitch = 17,
+    kRowPitch = 16,
     kListBottom = 4,
-    kTileHeight = 88,
-    kNetHeight = 78,
+    kTileHeight = 76,
+    kNetHeight = 74,
     kHardwareHeader = 33,
     kToggleHeight = 28,
     kControlDiameter = 38,
@@ -946,13 +947,20 @@ static void appendSmoothCurve(CGContextRef ctx, const CGPoint pts[kErhaiSparklin
     ErhaiPanelModel *m = [[ErhaiPanelModel alloc] init];
     ErhaiPowerSample power = [metrics readPowerFull:NO];
     m.sheng = metrics.isSheng;
-    m.deviceName = metrics.machineName;
+    m.deviceName = m.sheng ? [metrics.machineName stringByAppendingString:@" · Snapdragon 8 Gen 2"] : metrics.machineName;
     m.deviceSymbol = profile.deviceSymbol ?: (power.valid && power.batteryInstalled ? @"laptopcomputer"
                                                                                       : @"desktopcomputer");
     NSOperatingSystemVersion v = NSProcessInfo.processInfo.operatingSystemVersion;
     m.macOSLabel = v.patchVersion
         ? [NSString stringWithFormat:@"macOS %ld.%ld.%ld", (long)v.majorVersion, (long)v.minorVersion, (long)v.patchVersion]
         : [NSString stringWithFormat:@"macOS %ld.%ld", (long)v.majorVersion, (long)v.minorVersion];
+    if (m.sheng) {
+        char build[64]={0}; size_t n=sizeof build-1;
+        if (!sysctlbyname("kern.osversion",build,&n,NULL,0))
+            m.macOSLabel = [m.macOSLabel stringByAppendingFormat:@" (%s)",build];
+        NSString *v = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
+        if (v) m.macOSLabel = [m.macOSLabel stringByAppendingFormat:@" · v%@",v];
+    }
     m.platformVersion = profile.platformVersion;
     m.platformCommit = profile.platformCommit;
     NSString *original = profile.platformAuthor ?: [NSBundle.mainBundle objectForInfoDictionaryKey:@"ErhaiStatusAuthor"];
@@ -995,9 +1003,6 @@ static const ErhaiFlagBox kPanelBoxes[] = {
 };
 
 @implementation ErhaiStatusPopoverController {
-    NUOverviewView *_overview;
-    ErhaiCircleIconButton *_backOverview;
-    BOOL _classic;
     ErhaiPanelModel *_model;
     ErhaiPrefStore *_store;
 
@@ -1012,8 +1017,16 @@ static const ErhaiFlagBox kPanelBoxes[] = {
     NSString *_batteryTemp;
 
     NSVisualEffectView *_effectView;
-    ErhaiFlippedView *_container;
+    ErhaiFlippedView *_container, *_document;
+    NSScrollView *_scroll;
+    CGFloat _heightLimit;
 
+    NUTrace _trace;
+    ErhaiBentoCardView *_gpuCard;
+    ErhaiCapsuleBarView *_gpuBar;
+    ErhaiDetailList *_gpuRows;
+    NSTextField *_gpuPct,*_gpuTemp,*_gpuLevel,*_gpuName,*_gpuLoad,*_gpuHeat;
+    NSTextField *_flowRow,*_meanRow;
     ErhaiFlippedView *_headerRow;
     NSTextField *_titleLabel;
     ErhaiPillView *_versionPill;
@@ -1113,15 +1126,6 @@ static const ErhaiFlagBox kPanelBoxes[] = {
     self = [super initWithNibName:nil bundle:nil];
     if (!self) return nil;
     _model = model;
-    if (model.sheng) {
-        _overview = [[NUOverviewView alloc] initWithFrame:NSZeroRect];
-        _overview.osLabel = model.macOSLabel;
-        __weak typeof(self) weakSelf = self;
-        _overview.onDetails = ^{ [weakSelf showClassic:YES]; };
-        _overview.onResize = ^{ [weakSelf relayout]; };
-        _overview.onCustomize = ^{ weakSelf.customizeMode=YES; };
-        _overview.onMenu = ^(NSView *sender){ [weakSelf.delegate popoverRequestShowMoreMenuFromView:sender]; };
-    }
     _store = store;
     _expanded = store.prefs.flags[ErhaiFlagExpandByDefault];
     _batteryInstalled = YES;
@@ -1140,16 +1144,17 @@ static const ErhaiFlagBox kPanelBoxes[] = {
     _container.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     [_effectView addSubview:_container];
 
+    _scroll = [[NSScrollView alloc] initWithFrame:initRect];
+    _scroll.drawsBackground = NO;
+    _scroll.borderType = NSNoBorder;
+    _scroll.automaticallyAdjustsContentInsets = NO;
+    _scroll.hasHorizontalScroller = NO;
+    _scroll.autohidesScrollers = YES;
+    _scroll.verticalScrollElasticity = NSScrollElasticityNone;
+    _document = [[ErhaiFlippedView alloc] initWithFrame:initRect];
+    _scroll.documentView = _document;
+    [_container addSubview:_scroll];
     [self buildHeader];
-    if (_overview) {
-        [_container addSubview:_overview];
-        _backOverview = [[ErhaiCircleIconButton alloc] initWithFrame:NSMakeRect(kInnerWidth-60,6,26,26)
-            symbolName:@"square.grid.2x2" pointSize:13];
-        _backOverview.toolTip = L(@"live.overview");
-        __weak typeof(self) weakSelf = self;
-        _backOverview.onAction = ^(NSView *sender){ (void)sender; [weakSelf showClassic:NO]; };
-        [_headerRow addSubview:_backOverview];
-    }
     [self buildDashboard];
     [self buildCustomize];
     [self syncCustomize];
@@ -1190,8 +1195,9 @@ static NSTextField *addLabel(NSView *parent, NSFont *font, NSColor *color, NSTex
     [_headerRow addSubview:[[ErhaiSquircleIconView alloc] initWithFrame:NSMakeRect(0, 2.0, 34.0, 34.0)
                                                              symbolName:_model.deviceSymbol]];
 
-    _titleLabel = addLabel(_headerRow, textFont(13.5, NSFontWeightSemibold), [NSColor labelColor], NSTextAlignmentLeft,
+    _titleLabel = addLabel(_headerRow, textFont(_model.sheng ? 12.5 : 13.5, NSFontWeightSemibold), [NSColor labelColor], NSTextAlignmentLeft,
                            NSZeroRect);
+
     _titleLabel.stringValue = _model.deviceName;
 
     __weak typeof(self) weakSelf = self;
@@ -1229,7 +1235,7 @@ static NSTextField *addLabel(NSView *parent, NSFont *font, NSColor *color, NSTex
 
 - (void)buildDashboard {
     _dashboardGroup = [[ErhaiFlippedView alloc] initWithFrame:NSZeroRect];
-    [_container addSubview:_dashboardGroup];
+    [_document addSubview:_dashboardGroup];
     __weak typeof(self) weakSelf = self;
 
     _emptyHintCard = [[ErhaiBentoCardView alloc] initWithFrame:NSZeroRect];
@@ -1294,19 +1300,38 @@ static NSTextField *addLabel(NSView *parent, NSFont *font, NSColor *color, NSTex
     _cpuSparkView.primaryColor = [NSColor controlAccentColor];
     [_cpuCard addSubview:_cpuSparkView];
     _cpuFreqLabel = addLabel(_cpuCard, footerFont(), [NSColor secondaryLabelColor], NSTextAlignmentLeft,
-                             NSMakeRect(kInset, 64.0, contentW, 15.0));
+                             NSMakeRect(kInset, 52.0, contentW, 15.0));
     _cpuDetail = [[ErhaiDetailList alloc] initWithFontSize:10.0];
     _cpuLoadRow = [_cpuDetail addRow:L(@"panel.cpu.kv.load")];
     _cpuSplitRow = [_cpuDetail addRow:L(@"panel.cpu.kv.split")];
     for (unsigned i = 0; i < kErhaiMaxClusters; ++i) _cpuClusterRow[i] = [_cpuDetail addRow:[self clusterName:i]];
     [_cpuCard addSubview:_cpuDetail];
 
+    if (_model.sheng) {
+        _cpuSparkView.frame = NSMakeRect(126,10,126,17);
+        _cpuPctLabel.frame = NSMakeRect(kInnerWidth-70,7,58,21);
+        _cpuFreqLabel.frame = NSMakeRect(kInset,32,kInnerWidth-2*kInset,15);
+        _gpuCard = [[ErhaiBentoCardView alloc] initWithFrame:NSZeroRect];
+        [_computeRow addSubview:_gpuCard];
+        addCardHeader(_gpuCard,@"display",@"GPU",60,NULL);
+        _gpuPct = addLabel(_gpuCard,digitFont(16.5,NSFontWeightBold),NSColor.labelColor,NSTextAlignmentRight,NSMakeRect(kTileWidth-69,7,57,21));
+        _gpuBar = [[ErhaiCapsuleBarView alloc] initWithFrame:NSMakeRect(kInset,37.5,contentW,7)];
+        _gpuBar.barColor = NSColor.systemPurpleColor;
+        [_gpuCard addSubview:_gpuBar];
+        _gpuTemp = addLabel(_gpuCard,footerFont(),NSColor.secondaryLabelColor,NSTextAlignmentLeft,NSMakeRect(kInset,52,contentW,15));
+        _gpuRows = [[ErhaiDetailList alloc] initWithFontSize:10];
+        _gpuName = [_gpuRows addRow:L(@"unified.model")];
+        _gpuLevel = [_gpuRows addRow:L(@"unified.level")];
+        _gpuLoad = [_gpuRows addRow:L(@"unified.buffers")];
+        _gpuHeat = [_gpuRows addRow:L(@"unified.peak")];
+        [_gpuCard addSubview:_gpuRows];
+    }
     _memCard = [[ErhaiBentoCardView alloc] initWithFrame:NSZeroRect];
     [_computeRow addSubview:_memCard];
     _memSymbolView = addCardHeader(_memCard, @"square.stack.3d.up", L(@"panel.mem.title"), 66.0, NULL);
     _memPctLabel = addLabel(_memCard, digitFont(16.5, NSFontWeightBold), [NSColor labelColor], NSTextAlignmentRight,
                             NSMakeRect(kTileWidth - kInset - 57.0, 7.0, 57.0, 21.0));
-    _memBarView = [[ErhaiCapsuleBarView alloc] initWithFrame:NSMakeRect(kInset, 42.5, contentW, 7.0)];
+    _memBarView = [[ErhaiCapsuleBarView alloc] initWithFrame:NSMakeRect(kInset, 37.5, contentW, 7.0)];
     [_memCard addSubview:_memBarView];
     _memUsedLabel = addLabel(_memCard, footerFont(), [NSColor secondaryLabelColor], NSTextAlignmentLeft, NSZeroRect);
     _memPressureDot = [[ErhaiDotView alloc] initWithFrame:NSZeroRect];
@@ -1372,6 +1397,8 @@ static NSTextField *addLabel(NSView *parent, NSFont *font, NSColor *color, NSTex
     _powerDetail = [[ErhaiDetailList alloc] initWithFontSize:10.5];
     _powerInputRow = [_powerDetail addRow:L(@"panel.power.kv.input")];
     _powerWattsRow = [_powerDetail addRow:L(@"panel.power.kv.power")];
+    _flowRow = [_powerDetail addRow:L(@"unified.flow")];
+    _meanRow = [_powerDetail addRow:L(@"unified.minute")];
     _powerBatteryRow = [_powerDetail addRow:L(@"panel.power.kv.battery")];
     _capacityRow = [_powerDetail addRow:L(@"panel.nu.capacity")];
     _powerThermalRow = [_powerDetail addRow:L(@"panel.power.kv.thermal")];
@@ -1421,7 +1448,7 @@ static NSTextField *addLabel(NSView *parent, NSFont *font, NSColor *color, NSTex
 
 - (void)buildCustomize {
     _customizeGroup = [[ErhaiFlippedView alloc] initWithFrame:NSZeroRect];
-    [_container addSubview:_customizeGroup];
+    [_document addSubview:_customizeGroup];
     _flagBoxes = [NSMutableArray array];
     __weak typeof(self) weakSelf = self;
 
@@ -1511,6 +1538,7 @@ static NSTextField *addLabel(NSView *parent, NSFont *font, NSColor *color, NSTex
     if (!self.isViewLoaded) return;
     [self syncCustomize];
     [self relayout];
+    [_document scrollPoint:NSZeroPoint];
 }
 
 - (void)syncCustomize {
@@ -1570,26 +1598,13 @@ static NSTextField *addLabel(NSView *parent, NSFont *font, NSColor *color, NSTex
 
 #pragma mark - Layout
 
-- (void)showClassic:(BOOL)classic {
-    _classic=classic;
-    if (self.requestVisibleDetails) self.requestVisibleDetails();
-    [self relayout];
-}
-
-- (void)recordPower:(ErhaiPowerSample)power at:(double)seconds {
-    if (_store.prefs.flags[ErhaiFlagPanelPower]) [_overview recordPower:power at:seconds];
-}
-
-- (void)resetPowerHistory { [_overview resetHistory]; }
-
-- (BOOL)overviewVisible { return _overview && !_classic && !_customizeMode; }
-
 - (void)setCustomizeMode:(BOOL)customizeMode {
     if (_customizeMode == customizeMode) return;
     _customizeMode = customizeMode;
     if (!self.isViewLoaded) return;
     [self syncCustomize];
     [self relayout];
+    [_document scrollPoint:NSZeroPoint];
 }
 
 - (void)setExpanded:(BOOL)expanded {
@@ -1598,22 +1613,30 @@ static NSTextField *addLabel(NSView *parent, NSFont *font, NSColor *color, NSTex
     if (self.isViewLoaded) [self relayout];
 }
 
+- (void)fitHeight:(CGFloat)height resetScroll:(BOOL)reset {
+    _heightLimit = floor(height);
+    (void)self.view;
+    [self relayout];
+    if (reset) [_document scrollPoint:NSZeroPoint];
+}
+
 // Stacks the visible cards, each laid out by its own method, and sizes the popover to them.
 - (void)relayout {
-    BOOL live = [self overviewVisible];
-    _overview.hidden = !live;
-    _headerRow.hidden = live;
-    _backOverview.hidden = _customizeMode;
     [self layoutHeader];
-    CGFloat bodyH = live ? 0 : (_customizeMode ? [self layoutCustomize] : [self layoutDashboard]);
-    _dashboardGroup.hidden = _customizeMode || live;
+    CGFloat bodyH = _customizeMode ? [self layoutCustomize] : [self layoutDashboard];
+    _dashboardGroup.hidden = _customizeMode;
     _customizeGroup.hidden = !_customizeMode;
-    if (!live) (_customizeMode ? _customizeGroup : _dashboardGroup).frame = NSMakeRect(kPadX, kContentTop, kInnerWidth, bodyH);
+    (_customizeMode ? _customizeGroup : _dashboardGroup).frame = NSMakeRect(kPadX, 0, kInnerWidth, bodyH);
     NSSize size = NSMakeSize(kPopoverWidth, kContentTop + bodyH + kPadX);
-    if (live) {
-        size.height = [_overview arrange:_store.prefs];
-        _overview.frame = NSMakeRect(0,0,kPopoverWidth,size.height);
-    }
+    if (_heightLimit > kContentTop) size.height = MIN(size.height, _heightLimit);
+    CGFloat visible = size.height - kContentTop;
+    _scroll.frame = NSMakeRect(0,kContentTop,kPopoverWidth,visible);
+    _scroll.hasVerticalScroller = bodyH + kPadX > visible;
+    _scroll.scrollerStyle = NSScrollerStyleOverlay;
+    [_document setFrameSize:NSMakeSize(kPopoverWidth,bodyH+kPadX)];
+    NSClipView *clip = _scroll.contentView;
+    [clip scrollToPoint:[clip constrainBoundsRect:clip.bounds].origin];
+    [_scroll reflectScrolledClipView:clip];
     // NSPopover resizes its window and content view itself; resizing the content view first leaves it believing the
     // size already matches, so expanding would clip the top.
     self.preferredContentSize = size;
@@ -1676,15 +1699,26 @@ static NSTextField *addLabel(NSView *parent, NSFont *font, NSColor *color, NSTex
 }
 
 - (CGFloat)layoutComputeRow {
-    CGFloat h = MAX([self heightWithDetail:_cpuDetail base:kTileHeight width:kTileWidth],
+    CGFloat h;
+    if (_model.sheng) {
+        CGFloat top=[self heightWithDetail:_cpuDetail base:54 width:kInnerWidth];
+        CGFloat low=MAX([self heightWithDetail:_gpuRows base:kTileHeight width:kTileWidth],
+                        [self heightWithDetail:_memDetail base:kTileHeight width:kTileWidth]);
+        _cpuCard.frame=NSMakeRect(0,0,kInnerWidth,top);
+        _gpuCard.frame=NSMakeRect(0,top+kGap,kTileWidth,low);
+        _memCard.frame=NSMakeRect(kTileWidth+kGap,top+kGap,kTileWidth,low);
+        h=top+kGap+low;
+    } else {
+    h = MAX([self heightWithDetail:_cpuDetail base:kTileHeight width:kTileWidth],
                     [self heightWithDetail:_memDetail base:kTileHeight width:kTileWidth]);
     _cpuCard.frame = NSMakeRect(0, 0, kTileWidth, h);
     _memCard.frame = NSMakeRect(kTileWidth + kGap, 0, kTileWidth, h);
+    }
     CGFloat right = kTileWidth - kInset;
     CGFloat pW = labelWidth(_memPressureLabel, _memPressureLabel.stringValue);
-    _memPressureLabel.frame = NSMakeRect(right - pW, 64.0, pW, 15.0);
-    _memPressureDot.frame = NSMakeRect(NSMinX(_memPressureLabel.frame) - 8.5, 68.0, 6.5, 6.5);
-    _memUsedLabel.frame = NSMakeRect(kInset, 64.0, MAX(0.0, NSMinX(_memPressureDot.frame) - 2.0 - kInset), 15.0);
+    _memPressureLabel.frame = NSMakeRect(right - pW, 52.0, pW, 15.0);
+    _memPressureDot.frame = NSMakeRect(NSMinX(_memPressureLabel.frame) - 8.5, 56.0, 6.5, 6.5);
+    _memUsedLabel.frame = NSMakeRect(kInset, 52.0, MAX(0.0, NSMinX(_memPressureDot.frame) - 2.0 - kInset), 15.0);
     return h;
 }
 
@@ -1788,14 +1822,10 @@ static NSTextField *addLabel(NSView *parent, NSFont *font, NSColor *color, NSTex
 - (ErhaiDetail)detailsNeeded {
     if (_customizeMode) return 0;
     ErhaiPrefs prefs = _store.prefs;
-    if ([self overviewVisible]) {
-        return ErhaiDetailScreen | (prefs.flags[ErhaiFlagPanelCompute] ?
-            ErhaiDetailClusters | ErhaiDetailCpuTemp | ErhaiDetailGPU : 0);
-    }
     ErhaiAvailable available = _available;
     ErhaiDetail d = 0;
     if (prefs.flags[ErhaiFlagPanelCompute]) {
-        d |= ErhaiDetailMemory;
+        d |= ErhaiDetailMemory | ErhaiDetailGPU;
         d |= ErhaiDetailClusters | ErhaiDetailCpuTemp;
         if (_expanded) d |= ErhaiDetailLoad;
     }
@@ -1941,10 +1971,6 @@ static NSBitmapImageRep *bitmap(NSSize size, CGFloat scale) {
                 power:(ErhaiPowerSample)power
          thermalState:(NSProcessInfoThermalState)thermalState {
     if (!self.isViewLoaded) return;
-    if ([self overviewVisible]) {
-        [_overview refresh:cpu memory:mem network:net details:details power:power];
-        return;
-    }
     BOOL reshape = details.available != _available;
     _available = details.available;
     reshape |= [self refreshCpu:cpu history:cpuHistory count:cpuCount details:details];
@@ -1975,10 +2001,23 @@ static NSBitmapImageRep *bitmap(NSSize size, CGFloat scale) {
     if (ghz.count == 3 && details.cpuTempValid) {
         summary = [NSString stringWithFormat:@"SM8550   ·   %@", ErhaiTemp(details.cpuTempC)];
     }
+    if (_model.sheng) {
+        summary = ErhaiJoin(@[@"SM8550",L(@"unified.cores"),details.cpuTempValid ? ErhaiTemp(details.cpuTempC) : @"—",split]);
+    }
     setText(_cpuFreqLabel, summary);
 
     BOOL reshape = [_cpuDetail setValue:details.loadValid ? ErhaiLoad(details.load) : @"--" ofRow:_cpuLoadRow];
-    reshape |= [_cpuDetail setValue:split ofRow:_cpuSplitRow];
+    reshape |= [_cpuDetail setValue:_model.sheng ? nil : split ofRow:_cpuSplitRow];
+    if (_model.sheng) {
+
+        setText(_gpuPct,details.gpuBusyValid ? ErhaiPercent(details.gpuBusy) : @"—");
+        [_gpuBar setPrimary:details.gpuBusyValid ? details.gpuBusy/100. : 0 secondary:0];
+        setText(_gpuTemp,ErhaiJoin(@[L(@"unified.temp"),details.gpuTempValid ? ErhaiTemp(details.gpuTempC) : @"—"]));
+        reshape |= [_gpuRows setValue:@"Adreno 740" ofRow:_gpuName];
+        reshape |= [_gpuRows setValue:details.gpuBusyValid && details.gpuLevel>=0 ? [NSString stringWithFormat:@"L%d",details.gpuLevel] : @"—" ofRow:_gpuLevel];
+        reshape |= [_gpuRows setValue:details.boValid ? [NSString stringWithFormat:@"%d MiB",details.boLive] : nil ofRow:_gpuLoad];
+        reshape |= [_gpuRows setValue:details.boValid ? [NSString stringWithFormat:@"%d MiB",details.boPeak] : nil ofRow:_gpuHeat];
+    }
     BOOL haveFreq = _available & ErhaiAvailableClusterFreq;
     for (unsigned i = 0; i < kErhaiMaxClusters; ++i) {
         ErhaiClusterInfo c = details.clusters[i];
@@ -1990,6 +2029,19 @@ static NSBitmapImageRep *bitmap(NSSize size, CGFloat scale) {
         }
         if (c.freqValid && details.cpuTempValid && c.temp != 0)
             value = [NSString stringWithFormat:@"%@ GHz · %@", ErhaiGHz(c.mhz), ErhaiTemp(c.temp)];
+        if (_model.sheng && i<3 && i<details.clusterCount) {
+            unsigned first[]={7,3,0},end[]={8,7,3};
+            NSArray *labels=@[L(@"live.large"),L(@"live.medium"),L(@"live.small")];
+            NSArray *chips=@[@"X3",@"A715/710",@"A510"];
+            [_cpuDetail setKey:[NSString stringWithFormat:@"%@  %@",labels[i],chips[i]] ofRow:_cpuClusterRow[i]];
+            NSMutableArray *load=[NSMutableArray array];
+            for (unsigned j=first[i]; j<end[i]; ++j) {
+                double busy=cpu.valid && cpu.logicalCount==8 ? cpu.corePercent[j] : NAN;
+                if (!isfinite(busy) && details.coreSnapshotValid) busy=details.coreSnapshot[j];
+                [load addObject:isfinite(busy) ? ErhaiPercent(busy) : @"—"];
+            }
+            value=[NSString stringWithFormat:@"%@    %@",[load componentsJoinedByString:@"  "],value ?: @"—"];
+        }
         reshape |= [_cpuDetail setValue:value ofRow:_cpuClusterRow[i]];
     }
     return reshape;
@@ -2069,6 +2121,14 @@ static NSBitmapImageRep *bitmap(NSSize size, CGFloat scale) {
     return reshape;
 }
 
+- (void)recordPower:(ErhaiPowerSample)p at:(double)stamp {
+    if (!_store.prefs.flags[ErhaiFlagPanelPower]) return;
+    NUStream kind = p.online ? (p.inputEstimated ? NUInputEstimate : NUInput) : (p.estimatedLoad ? NUEstimate : NUSystem);
+    double watts=p.online ? (p.inputKnown ? p.inputW : NAN) : (p.loadW>0 ? p.loadW : NAN);
+    nuAppend(&_trace,p.valid && !p.waitingLoad ? kind : NUUnknown,stamp,watts);
+}
+- (void)resetPowerHistory { _trace=(NUTrace){0}; }
+
 - (BOOL)refreshPower:(ErhaiPowerSample)power details:(ErhaiPanelDetails)details
         thermalState:(NSProcessInfoThermalState)thermalState {
     BOOL battery = power.valid ? power.batteryInstalled : _batteryInstalled;
@@ -2085,11 +2145,20 @@ static NSBitmapImageRep *bitmap(NSSize size, CGFloat scale) {
                                                      ErhaiPercent(details.speedLimitPct)]];
     if (details.skinTempValid) [thermal addObject:[NSString stringWithFormat:L(@"panel.power.val.body"),
                                                    ErhaiTemp(details.skinTempC)]];
-    reshape |= [_powerDetail setValue:ErhaiJoin(thermal) ofRow:_powerThermalRow];
+    reshape |= [_powerDetail setValue:thermal.count>1 ? ErhaiJoin(thermal) : nil ofRow:_powerThermalRow];
 
     NSString *capacity = power.valid && power.healthValid && power.designMah ?
         [NSString stringWithFormat:@"%d / %d mAh", power.fullMah, power.designMah] : nil;
     reshape |= [_powerDetail setValue:capacity ofRow:_capacityRow];
+    NUWindow win=nuWindow(&_trace,60);
+    NSString *stats=isfinite(win.mean) ? [NSString stringWithFormat:@"%@ %@ · %@ %@",L(@"live.mean"),ErhaiWattsPrecise(win.mean,NO),L(@"live.peak"),ErhaiWattsPrecise(win.peak,NO)] : nil;
+    [_powerDetail setKey:L(power.online ? @"unified.inputMinute" : @"unified.minute") ofRow:_meanRow];
+    reshape |= [_powerDetail setValue:stats ofRow:_meanRow];
+    double system = power.loadW;
+    BOOL residual = power.online && system<=0 && power.inputKnown && power.batteryWattsKnown;
+    if (residual) system=power.inputW-power.batteryW;
+    NSString *flow=system>0 && power.valid && !power.waitingLoad ? ErhaiJoin(@[ErhaiWattsPrecise(system,NO), L(residual ? @"unified.loss" : power.estimatedLoad ? @"live.estimate" : @"live.power")]) : nil;
+    reshape |= [_powerDetail setValue:flow ofRow:_flowRow];
     if (!power.valid) {
         setText(_powerStateLabel, L(@"panel.power.unavailable"));
         _powerBadgePill.hidden = YES;
@@ -2141,7 +2210,7 @@ static NSBitmapImageRep *bitmap(NSSize size, CGFloat scale) {
         NSString *tag = power.adapterDescription[0] ? @(power.adapterDescription)
                       : L(power.fastCharging ? @"panel.power.fastTag" : @"panel.power.usbTag");
         if (power.ratedW) tag = [NSString stringWithFormat:L(@"panel.nu.rated"), power.ratedW];
-        badge = ErhaiJoin(@[tag, power.inputKnown ? ErhaiWatts(power.inputW) : @"--"]);
+        badge = ErhaiJoin(@[tag, power.inputKnown ? [NSString stringWithFormat:@"%@%@",power.inputEstimated ? @"≈" : @"",ErhaiWattsPrecise(power.inputW,NO)] : @"--"]);
     } else {
         badge = power.waitingLoad ? L(@"nu.wait") : [NSString stringWithFormat:
             L(power.estimatedLoad ? @"nu.estimate" : @"panel.power.drawBadge"), ErhaiWatts(power.loadW)];
@@ -2167,11 +2236,11 @@ static NSBitmapImageRep *bitmap(NSSize size, CGFloat scale) {
     reshape |= [_powerDetail setValue:input ofRow:_powerInputRow];
 
     NSMutableArray<NSString *> *watts = [NSMutableArray array];
-    if (power.batteryInstalled && !power.waitingLoad) [watts addObject:[NSString stringWithFormat:L(@"panel.power.val.batt"),
-                                                  ErhaiWattsPrecise(power.batteryW, YES)]];
-    if (power.loadW > 0.0 && !power.estimatedLoad) [watts addObject:[NSString stringWithFormat:L(@"panel.power.val.sys"),
-                                             ErhaiWattsPrecise(power.loadW, NO)]];
-    if (power.online && power.voltageMv)
+    if (power.batteryInstalled && power.batteryWattsKnown && !power.waitingLoad) {
+        NSString *direction = L(power.batteryW>0 ? @"unified.in" : power.batteryW<0 ? @"unified.out" : @"live.battery");
+        [watts addObject:[NSString stringWithFormat:@"%@ %.2f W",direction,fabs(power.batteryW)]];
+    }
+    if (power.online && power.voltageMv && power.batteryWattsKnown)
         [watts addObject:[NSString stringWithFormat:@"%@ · %d mA", ErhaiVolts(power.voltageMv), power.amperageMa]];
     reshape |= [_powerDetail setValue:watts.count ? ErhaiJoin(watts) : nil ofRow:_powerWattsRow];
 
@@ -2202,7 +2271,7 @@ static NSBitmapImageRep *bitmap(NSSize size, CGFloat scale) {
         if (details.gpuIrqActive) [parts addObject:@"IRQ"];
         gpu = ErhaiJoin(parts);
     }
-    BOOL reshape = [_hwDetail setValue:gpu ofRow:_hwGpuRow];
+    BOOL reshape = [_hwDetail setValue:_model.sheng && _store.prefs.flags[ErhaiFlagPanelCompute] ? nil : gpu ofRow:_hwGpuRow];
 
     NSMutableArray<NSString *> *display = [NSMutableArray array];
     if (details.displayValid) {

@@ -19,7 +19,7 @@ done
 
 python3 "$root/tests/localization_test.py"
 
-"${c[@]}" -fobjc-arc "$root/tests/popover_test.m" "$root"/src/{StatusPopoverView,NUOverviewView,Controls,Prefs,Profile,Registry,SystemMetrics}.m \
+"${c[@]}" -fobjc-arc "$root/tests/popover_test.m" "$root"/src/{StatusPopoverView,Controls,Prefs,Profile,Registry,SystemMetrics}.m \
     -framework AppKit -framework Foundation -framework CoreGraphics -framework QuartzCore -framework IOKit \
     -framework ApplicationServices -framework SystemConfiguration -o "$out/popover_test"
 cp -R "$root"/resources/*.lproj "$out/"
@@ -33,4 +33,5 @@ done
 "${c[@]}" -fobjc-arc tests/bar_test.m src/MenuBarRenderer.m -framework AppKit -framework CoreGraphics -o "$out/bar_test"
 "$out/bar_test"
 echo 'Sheng, system proxy and menu bar tests passed'
-bash tests/overview.sh
+"${c[@]}" -std=c11 tests/trace_test.c -o "$out/trace_test"
+"$out/trace_test"

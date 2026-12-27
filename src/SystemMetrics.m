@@ -177,7 +177,7 @@ static BOOL readLimit(ErhaiSource *source, double *value, NSUInteger index) {
     _clusterNames = profile.clusterNames.count > 0 ? profile.clusterNames : [names copy];
     _battery = [[ErhaiService alloc] initWithClass:@"ShengBattery"];
     _sheng = _battery.service != 0;
-    _machineName = _sheng ? @"Unias NU · Xiaomi Pad 6S Pro" : readMachineName();
+    _machineName = _sheng ? @"Xiaomi Pad 6S Pro" : readMachineName();
     _gpuName = [[profile source:kErhaiSlotGpuName] string] ?: readAcceleratorModel();
 
     _clusterFreq = [profile source:kErhaiSlotClusterFreq];
@@ -194,6 +194,11 @@ static BOOL readLimit(ErhaiSource *source, double *value, NSUInteger index) {
     _brightness = [profile source:kErhaiSlotBrightness];
     if (!_sheng) _battery = [[ErhaiService alloc] initWithClass:@"AppleSmartBattery"];
     _kernelRelease = readSysctlString("kern.osrelease");
+    if (_sheng) {
+        char version[512]={0};
+        if (nuRead("kern.version",version,sizeof version) && strstr(version,"DEVELOPMENT"))
+            _kernelRelease = [_kernelRelease stringByAppendingString:@" · DEVELOPMENT"];
+    }
     struct timeval bt = {0};
     size_t btSize = sizeof(bt);
     if (sysctlbyname("kern.boottime", &bt, &btSize, NULL, 0) == 0) _bootTime = bt.tv_sec;
@@ -656,10 +661,12 @@ static BOOL readLimit(ErhaiSource *source, double *value, NSUInteger index) {
         out.percentValid = YES;
         out.valid = YES;
     }
+    BOOL hasCurrent = NO;
     if (full) {
         int64_t volt = 0, amp = 0, temp = 0, ttf = 0, tte = 0, fullCap = 0, cycles = 0;
         if (regInt(batt, @kIOPMPSVoltageKey, &volt) && volt > 0) out.voltageMv = (int)volt;
-        if (regInt(batt, @"InstantAmperage", &amp) || regInt(batt, @kIOPMPSAmperageKey, &amp)) out.amperageMa = (int)amp;
+        hasCurrent = regInt(batt, @"InstantAmperage", &amp) || regInt(batt, @kIOPMPSAmperageKey, &amp);
+        if (hasCurrent) out.amperageMa = (int)amp;
         if (regInt(batt, @"Temperature", &temp)) {
             out.temperatureC = (double)temp / 100.0;
             out.temperatureValid = out.temperatureC > -40.0 && out.temperatureC < 120.0;
@@ -734,7 +741,7 @@ static BOOL readLimit(ErhaiSource *source, double *value, NSUInteger index) {
     out.inputKnown = hasPin && pin >= 0;
     if (_sheng && adapterWatts > 0 && adapterWatts <= 300)
         out.ratedW = (int)adapterWatts;
-    out.batteryWattsKnown = !out.waitingLoad && (hasBatt || (out.voltageMv > 0 && out.amperageMa != 0));
+    out.batteryWattsKnown = !out.waitingLoad && (hasBatt || (out.voltageMv > 0 && (hasCurrent || out.amperageMa != 0)));
     out.batteryW = hasBatt ? (double)pbatt / 1000.0 : (double)out.voltageMv * out.amperageMa / 1e6;
     if (out.online) out.inputW = out.inputKnown ? (double)pin / 1000.0 : 0;
     out.loadW = load > 0 ? (double)load / 1000.0 : (!out.online && out.batteryW < 0 ? -out.batteryW : 0.0);

@@ -92,7 +92,7 @@ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
         initWithModel:[ErhaiPanelModel modelWithProfile:_profile metrics:_metrics controls:_controls] store:_store];
     _popoverController.delegate = self;
     __weak typeof(self) weakSelf = self;
-    _popoverController.requestVisibleDetails = ^{ [weakSelf refreshVisibleDetails]; };
+
     for (ErhaiControl *control in _controls) {
         control.onChange = ^{
             [weakSelf controlChanged];
@@ -186,7 +186,7 @@ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
     self.popover.behavior = NSPopoverBehaviorApplicationDefined;
     self.popover.animates = NO;
     [NSApp activateIgnoringOtherApps:YES];
-    [self.popover showRelativeToRect:btn.bounds ofView:btn preferredEdge:NSRectEdgeMinY];
+    [self showPanelBelow:btn];
     self.popover.animates = YES;
 }
 
@@ -224,14 +224,6 @@ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
         }
         [NSApp terminate:nil];
     });
-}
-
-// Switching pages should not reset the CPU or throughput sampling interval.
-- (void)refreshVisibleDetails {
-    if (!_popoverOpen || [self isSuspended]) return;
-    _details = [_metrics sampleDetails:[_popoverController detailsNeeded] |
-        (_store.prefs.flags[ErhaiFlagBarGPU] ? ErhaiDetailGPU : 0) primaryInterface:_net.primaryInterface];
-    [self refreshPopoverTelemetry];
 }
 
 - (ErhaiPowerSample)samplePower:(BOOL)full {
@@ -384,6 +376,7 @@ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
 - (void)onScreenParametersChange:(NSNotification *)notification {
     (void)notification;
     [_metrics displayChanged];
+    if (self.popover.shown) [_popoverController fitHeight:[self panelRoomBelow:self.statusItem.button] resetScroll:NO];
     if ([self isSuspended]) return;
     [self updateStatusBarImage];
 }
@@ -699,18 +692,38 @@ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
             return;
         }
         [NSApp activateIgnoringOtherApps:YES];
-        [self.popover showRelativeToRect:btn.bounds ofView:btn preferredEdge:NSRectEdgeMinY];
+        [self showPanelBelow:btn];
+    }
+}
+
+- (CGFloat)panelRoomBelow:(NSStatusBarButton *)btn {
+    NSScreen *screen = btn.window.screen ?: NSScreen.mainScreen;
+    NSRect button = [btn.window convertRectToScreen:[btn convertRect:btn.bounds toView:nil]];
+    return MAX(180, MIN(NSMinY(button), NSMaxY(screen.visibleFrame)) - NSMinY(screen.visibleFrame) - 42);
+}
+
+- (void)showPanelBelow:(NSStatusBarButton *)btn {
+    [_popoverController fitHeight:[self panelRoomBelow:btn] resetScroll:YES];
+    for (ErhaiControl *control in _controls) [control refresh];
+    [self sampleAllForPanel];
+    [self updateStatusBarImage];
+    [self refreshPopoverBootSwitch];
+    [self refreshUpdateState];
+    [self.popover showRelativeToRect:btn.bounds ofView:btn preferredEdge:NSRectEdgeMinY];
+    if ([NSUserDefaults.standardUserDefaults boolForKey:@"OpenMenuAtLaunch"]) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC*2),dispatch_get_main_queue(),^{
+            NSWindow *w=self->_popoverController.view.window;
+            NSLog(@"Panel geometry button=%@ visible=%@ popup=%@ content=%@",
+                NSStringFromRect([btn.window convertRectToScreen:[btn convertRect:btn.bounds toView:nil]]),
+                NSStringFromRect(btn.window.screen.visibleFrame), NSStringFromRect(w.frame),
+                NSStringFromRect(self->_popoverController.view.bounds));
+        });
     }
 }
 
 - (void)popoverWillShow:(NSNotification *)notification {
     (void)notification;
     _popoverOpen = YES;
-    for (ErhaiControl *control in _controls) [control refresh];
-    [self sampleAllForPanel];
-    [self updateStatusBarImage];
-    [self refreshPopoverBootSwitch];
-    [self refreshUpdateState];
     [self updateActiveSubscriptions];
     [_toolUpdater checkIfDue];
     [_platformUpdater checkIfDue];
@@ -821,7 +834,7 @@ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
     _popoverController.customizeMode = YES;
     if (!self.popover.shown) {
         [NSApp activateIgnoringOtherApps:YES];
-        [self.popover showRelativeToRect:btn.bounds ofView:btn preferredEdge:NSRectEdgeMinY];
+        [self showPanelBelow:btn];
     }
 }
 

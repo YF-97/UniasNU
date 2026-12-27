@@ -211,3 +211,16 @@
 "live.cpuWait" = "Waiting for 8-core sample";
 "live.snapshot" = "CPU · Snapshot";
 "live.mean" = "Avg";
+
+"unified.model" = "Family";
+"unified.level" = "Level";
+"unified.buffers" = "Buffers";
+"unified.peak" = "Peak";
+"unified.flow" = "System";
+"unified.minute" = "60s";
+"unified.cores" = "8-core";
+"unified.loss" = "Est. (incl. losses)";
+"unified.temp" = "Temperature";
+"unified.in" = "Charging";
+"unified.out" = "Battery out";
+"unified.inputMinute" = "Input · 60s";
