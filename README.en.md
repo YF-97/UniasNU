@@ -9,11 +9,13 @@ A compact menu bar monitor for the Xiaomi Pad 6S Pro (sheng) running the ARM64 m
 
 ![Light appearance](docs/preview/light.png) ![Dark appearance](docs/preview/dark.png)
 
-These examples use synthetic data. From left to right, the five columns show CPU, GPU, memory, network rates and power. Upload is above download. Purple indicates an enabled system proxy. The panel can check a configured IPv4 loopback listener locally. This does not prove that traffic goes through the proxy.
+These examples use synthetic data. From left to right, the five columns show CPU, GPU, memory, network rates and power. Upload is above download. Purple indicates a configured proxy or detected TUN route. The panel can check a configured IPv4 loopback listener locally. This does not prove that traffic goes through the proxy.
 
 The lightning bolt fills with battery level. Green means external power and blue means battery power. Watts show input when plugged in. On battery, the monitor uses SystemLoad if available, otherwise it estimates draw from battery voltage and discharge current. A fresh gauge reading may take around a minute after unplugging.
 
-## 0.2.2
+## 0.2.3
+
+Expand the details and click the Mi icon to toggle CPU and resident memory rankings.
 
 One panel combines per-core utilization, cluster clocks and temperatures, GPU, memory and power. When plugged in, estimated system draw includes conversion losses. Inspired by the information layout of [PhotonTray](https://github.com/Wlenk/PhotonTray), independently implemented with the existing native collectors and AppKit. Previous performance numbers apply to 0.1.0 only.
 

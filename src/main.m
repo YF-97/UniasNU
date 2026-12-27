@@ -92,6 +92,14 @@ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
         initWithModel:[ErhaiPanelModel modelWithProfile:_profile metrics:_metrics controls:_controls] store:_store];
     _popoverController.delegate = self;
     __weak typeof(self) weakSelf = self;
+    _popoverController.prepareExpandedDetails = ^{
+        ErhaiStatusApp *app = weakSelf;
+        if (!app || !app->_popoverOpen) return;
+        app->_details = [app->_metrics sampleDetails:[app->_popoverController detailsNeeded] |
+            (app->_store.prefs.flags[ErhaiFlagBarGPU] ? ErhaiDetailGPU : 0)
+            primaryInterface:app->_net.primaryInterface];
+        [app refreshPopoverTelemetry];
+    };
 
     for (ErhaiControl *control in _controls) {
         control.onChange = ^{
@@ -382,12 +390,16 @@ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
 }
 
 - (void)updateStatusBarImage {
+    [self renderBarWithPanelSample:_popoverOpen];
+}
+
+- (void)renderBarWithPanelSample:(BOOL)sampled {
     NSStatusBarButton *btn = self.statusItem.button;
     if (!btn || !_barContentLayer) return;
 
     ErhaiPrefs prefs = _store.prefs;
     if (prefs.flags[ErhaiFlagBarGPU]) {
-        ErhaiPanelDetails gpu = _popoverOpen ? _details :
+        ErhaiPanelDetails gpu = sampled ? _details :
             [_metrics sampleDetails:ErhaiDetailGPU primaryInterface:NULL];
         _barRenderer.gpuBusy = gpu.gpuBusyValid ? gpu.gpuBusy : -1;
     }
@@ -699,14 +711,14 @@ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
 - (CGFloat)panelRoomBelow:(NSStatusBarButton *)btn {
     NSScreen *screen = btn.window.screen ?: NSScreen.mainScreen;
     NSRect button = [btn.window convertRectToScreen:[btn convertRect:btn.bounds toView:nil]];
-    return MAX(180, MIN(NSMinY(button), NSMaxY(screen.visibleFrame)) - NSMinY(screen.visibleFrame) - 42);
+    return MAX(180, MIN(NSMinY(button), NSMaxY(screen.visibleFrame)) - NSMinY(screen.visibleFrame) - 12);
 }
 
 - (void)showPanelBelow:(NSStatusBarButton *)btn {
     [_popoverController fitHeight:[self panelRoomBelow:btn] resetScroll:YES];
     for (ErhaiControl *control in _controls) [control refresh];
     [self sampleAllForPanel];
-    [self updateStatusBarImage];
+    [self renderBarWithPanelSample:YES];
     [self refreshPopoverBootSwitch];
     [self refreshUpdateState];
     [self.popover showRelativeToRect:btn.bounds ofView:btn preferredEdge:NSRectEdgeMinY];
@@ -736,6 +748,7 @@ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
     if (_popoverController.isCustomizeMode) {
         _popoverController.customizeMode = NO;
     }
+    [_popoverController exitAppsModeIfNeeded];
     [self updateActiveSubscriptions];
 }
 

@@ -224,3 +224,13 @@
 "unified.in" = "Charging";
 "unified.out" = "Battery out";
 "unified.inputMinute" = "Input · 60s";
+"nu.tun" = "TUN active · %s";
+"nu.tunMode" = "Tunnel";
+"nu.systemEstimate" = "System est. (incl. losses)";
+"power.estSuffix" = " (est.)";
+
+"apps.badge" = "Apps";
+"apps.gpu.none" = "No per-app GPU API";
+"apps.cpu.tip" = "On demand · 0 idle overhead";
+"apps.logo.tip" = "Click to toggle hardware / apps view";
+"apps.empty" = "Sampling…";

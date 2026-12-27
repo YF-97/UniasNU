@@ -28,6 +28,7 @@ typedef struct {
     BOOL valid;
     BOOL activeLink;
     BOOL proxyEnabled;
+    char proxyTun[16];
     ErhaiNetLinkKind primaryKind;
     char primaryInterface[16];
     uint64_t rxBytesPerSec;
@@ -136,6 +137,8 @@ typedef struct {
     double temperatureC;
     unsigned timeToFullMin;   // 0: unknown
     unsigned timeToEmptyMin;
+    BOOL timeToFullEstimated;
+    BOOL timeToEmptyEstimated;
     char adapterDescription[64];
     BOOL healthValid;
     double healthPct;     // full charge capacity over design capacity

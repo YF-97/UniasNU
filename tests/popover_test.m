@@ -123,7 +123,7 @@ static void assertRows(NSView *list, NSView *card) {
         if (row.hidden || ![row isKindOfClass:[NSTextField class]]) continue;
         assertInside(row, list);
         if (!NSIsEmptyRect(previous) && NSMinY(row.frame) != NSMinY(previous)) {
-            assert(NSMinY(row.frame) == NSMinY(previous) + 16.0);
+            assert(NSMinY(row.frame) == NSMinY(previous) + 14.0);
         }
         previous = row.frame;
     }
@@ -143,15 +143,15 @@ static void testLayout(ErhaiProfile *profile) {
         for (NSString *name in order) {
             NSView *card = [c valueForKey:name];
             assert(!card.hidden && NSMinX(card.frame) == 0.0 && NSWidth(card.frame) == 336.0);
-            assert(NSMinY(card.frame) == (y > 0.0 ? y + 8.0 : 0.0));
+            assert(NSMinY(card.frame) == (y > 0.0 ? y + 6.0 : 0.0));
             y = NSMaxY(card.frame);
         }
         assert(((NSView *)[c valueForKey:@"hwCard"]).hidden == !expanded);
         assert(NSHeight(((NSView *)[c valueForKey:@"dashboardGroup"]).frame) == y);
-        assert(c.preferredContentSize.height == 60.0 + y + 12.0);
+        assert(c.preferredContentSize.height == 52.0 + y + 8.0);
 
         NSView *cpu = [c valueForKey:@"cpuCard"], *mem = [c valueForKey:@"memCard"];
-        assert(NSEqualSizes(cpu.frame.size, mem.frame.size) && NSMinX(mem.frame) == NSMaxX(cpu.frame) + 8.0);
+        assert(NSEqualSizes(cpu.frame.size, mem.frame.size) && NSMinX(mem.frame) == NSMaxX(cpu.frame) + 6.0);
         assert(NSHeight(cpu.frame) == NSHeight(((NSView *)[c valueForKey:@"computeRow"]).frame));
         NSView *power = [c valueForKey:@"powerCard"];
         if (!expanded) collapsedPower = NSHeight(power.frame);
@@ -235,6 +235,10 @@ static void testLevels(ErhaiProfile *profile) {
     assert(!segments(card) && NSHeight(card.frame) == off);
 }
 
+@interface ErhaiStatusPopoverController (Testing)
+- (void)toggleAppsMode;
+@end
+
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
@@ -278,10 +282,18 @@ int main(void) {
         assert(NSMinY(graphics.frame)==NSMinY(memory.frame) && NSMaxX(graphics.frame)<NSMinX(memory.frame));
         assertRows([unified valueForKey:@"gpuRows"],graphics);
 
+        [unified toggleAppsMode];
+        NSView *cpuApps = [unified valueForKey:@"cpuAppsView"];
+        NSView *memApps = [unified valueForKey:@"memAppsView"];
+        assert(!cpuApps.hidden && !memApps.hidden);
+        unified.expanded = NO;
+        unified.expanded = YES;
+        assert(cpuApps.hidden && memApps.hidden);
+        assert(![[unified valueForKey:@"cpuDetail"] isHidden]);
         [unified fitHeight:480 resetScroll:YES];
         NSScrollView *scroll=[unified valueForKey:@"scroll"];
         NSView *header=[unified valueForKey:@"headerRow"];
-        assert(NSHeight(unified.view.frame)==480 && scroll.hasVerticalScroller);
+        assert(NSHeight(unified.view.frame)==480 && !scroll.hasVerticalScroller);
         assert(NSMaxY(header.frame)<=NSMinY(scroll.frame));
         NSRect top=header.frame;
         [scroll.documentView scrollPoint:NSMakePoint(0,2000)];
@@ -310,6 +322,20 @@ int main(void) {
         assert(NSEqualSizes(popover.contentSize, hosted.preferredContentSize));
         assert(NSEqualPoints(hostedRoot.frame.origin, beforeExpand.origin));
         assert(NSEqualSizes(hostedRoot.frame.size, beforeExpand.size));
+
+        NSSize expandedSize = popover.contentSize;
+        BOOL animations = popover.animates;
+        __block unsigned preparations = 0;
+        hosted.prepareExpandedDetails = ^{ ++preparations; };
+        for (unsigned i = 0; i < 20; ++i) {
+            hosted.expanded = NO;
+            assert(NSEqualSizes(popover.contentSize, collapsed));
+            hosted.expanded = YES;
+            assert(NSEqualSizes(popover.contentSize, expandedSize));
+            assert(popover.animates == animations);
+            assert(NSEqualPoints(hostedRoot.frame.origin, beforeExpand.origin));
+        }
+        assert(preparations == 20);
 
         testNothingTruncated(profile);
         testLayout(profile);

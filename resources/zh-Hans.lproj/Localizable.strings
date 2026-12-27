@@ -224,3 +224,13 @@
 "unified.in" = "充入电池";
 "unified.out" = "电池供电";
 "unified.inputMinute" = "输入 · 近1分钟";
+"nu.tun" = "TUN 已启用 · %s";
+"nu.tunMode" = "虚拟网卡";
+"nu.systemEstimate" = "整机估算（含损耗）";
+"power.estSuffix" = "（估算）";
+
+"apps.badge" = "应用";
+"apps.gpu.none" = "无进程级接口";
+"apps.cpu.tip" = "按需采集 · 平时 0 开销";
+"apps.logo.tip" = "点击切换硬件详情 / 应用占用";
+"apps.empty" = "正在采集…";

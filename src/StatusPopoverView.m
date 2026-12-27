@@ -3,7 +3,11 @@
 #import "StatusPopoverView.h"
 #import "StatusFormat.h"
 #import "NUTrace.h"
+#import <QuartzCore/QuartzCore.h>
 #include <sys/sysctl.h>
+#include <libproc.h>
+#include <sys/proc_info.h>
+#include <mach/mach_time.h>
 #include <math.h>
 #include <string.h>
 
@@ -13,19 +17,19 @@
 enum {
     kPopoverWidth = 360,
     kPadX = 12,
-    kGap = 8,
+    kGap = 6,
     kInnerWidth = kPopoverWidth - 2 * kPadX,
     kTileWidth = (kInnerWidth - kGap) / 2,
     kInset = 12,
     kTitleX = 30,
-    kHeaderTop = 12,
-    kContentTop = 60,
-    kRowPitch = 16,
-    kListBottom = 4,
-    kTileHeight = 76,
-    kNetHeight = 74,
-    kHardwareHeader = 33,
-    kToggleHeight = 28,
+    kHeaderTop = 10,
+    kContentTop = 52,
+    kRowPitch = 14,
+    kListBottom = 3,
+    kTileHeight = 70,
+    kNetHeight = 68,
+    kHardwareHeader = 30,
+    kToggleHeight = 24,
     kControlDiameter = 38,
     kControlHeight = 56,
     kControlsPerRow = 4,
@@ -89,6 +93,78 @@ static NSColor *fastChargeColor(void) {
     static NSColor *color;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ color = dynamicColor([NSColor systemTealColor], [NSColor systemMintColor]); });
+    return color;
+}
+
+static NSColor *clusterColor(unsigned index) {
+    static NSColor *colors[3];
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        colors[0] = dynamicColor([NSColor colorWithSRGBRed:0.72 green:0.36 blue:0.23 alpha:1.0],
+                                 [NSColor colorWithSRGBRed:0.88 green:0.48 blue:0.37 alpha:1.0]); // 超大核 X3 (#B85D3B / #E07A5F)
+        colors[1] = dynamicColor([NSColor colorWithSRGBRed:0.23 green:0.36 blue:0.54 alpha:1.0],
+                                 [NSColor colorWithSRGBRed:0.42 green:0.60 blue:0.77 alpha:1.0]); // 性能核 A715/710 (#3B5D8A / #6B9AC4)
+        colors[2] = dynamicColor([NSColor colorWithSRGBRed:0.18 green:0.49 blue:0.48 alpha:1.0],
+                                 [NSColor colorWithSRGBRed:0.37 green:0.70 blue:0.63 alpha:1.0]); // 能效核 A510 (#2F7D7A / #5FB3A1)
+    });
+    return index < 3 ? colors[index] : [NSColor tertiaryLabelColor];
+}
+
+static NSColor *coreLoadColor(double pct) {
+    static NSColor *green, *red;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        green = dynamicColor([NSColor colorWithSRGBRed:0.07 green:0.66 blue:0.35 alpha:1.0],
+                             [NSColor colorWithSRGBRed:0.20 green:0.85 blue:0.47 alpha:1.0]);
+        red = dynamicColor([NSColor colorWithSRGBRed:0.79 green:0.26 blue:0.26 alpha:1.0],
+                           [NSColor colorWithSRGBRed:0.94 green:0.37 blue:0.37 alpha:1.0]);
+    });
+    if (!isfinite(pct)) return [NSColor tertiaryLabelColor];
+    long long n = llround(erhai_clamp_percent(pct));
+    if (n >= 80) return red;
+    if (n >= 40) return green;
+    return [NSColor secondaryLabelColor];
+}
+
+static NSColor *appsAccentColor(void) {
+    static NSColor *color;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        // Glacier cyan — clean high-tech instrument tone (no orange).
+        color = dynamicColor([NSColor colorWithSRGBRed:0.055 green:0.600 blue:0.710 alpha:1.0],
+                             [NSColor colorWithSRGBRed:0.212 green:0.835 blue:0.925 alpha:1.0]);
+    });
+    return color;
+}
+
+static NSColor *systemPowerColor(void) {
+    static NSColor *color;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        color = dynamicColor([NSColor colorWithSRGBRed:0.025 green:0.585 blue:1.000 alpha:1.0],
+                             [NSColor colorWithSRGBRed:0.310 green:0.775 blue:1.000 alpha:1.0]);
+    });
+    return color;
+}
+
+static NSColor *batteryChargeColor(BOOL fast) {
+    static NSColor *color;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        // Luminous fresh emerald green.
+        color = dynamicColor([NSColor colorWithSRGBRed:0.094 green:0.788 blue:0.373 alpha:1.0],
+                             [NSColor colorWithSRGBRed:0.196 green:0.910 blue:0.459 alpha:1.0]);
+    });
+    return fast ? fastChargeColor() : color;
+}
+
+static NSColor *batteryDischargeColor(void) {
+    static NSColor *color;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        color = dynamicColor([NSColor colorWithSRGBRed:0.114 green:0.435 blue:0.878 alpha:1.0],
+                             [NSColor colorWithSRGBRed:0.369 green:0.635 blue:1.000 alpha:1.0]);
+    });
     return color;
 }
 
@@ -214,28 +290,187 @@ static void drawTinted(NSImage *image, NSRect rect, NSColor *color) {
 @end
 
 @interface ErhaiSquircleIconView : NSView
+@property (nonatomic, assign) BOOL shengLogo;
+@property (nonatomic, assign) BOOL active;
+@property (nonatomic, assign) BOOL interactive;
+@property (nonatomic, copy, nullable) void (^onAction)(void);
 @end
 
-@implementation ErhaiSquircleIconView
+@implementation ErhaiSquircleIconView {
+    NSImageView *_symbolView;
+    NSTrackingArea *_tracking;
+    BOOL _hovered;
+    BOOL _pressed;
+}
 
 - (instancetype)initWithFrame:(NSRect)frameRect symbolName:(NSString *)symbolName {
     self = [super initWithFrame:frameRect];
     if (!self) return nil;
-    NSImageView *symbol = makeSymbolView(symbolName, 15.5, [NSColor controlAccentColor]);
-    symbol.frame = NSInsetRect(self.bounds, 5.0, 5.0);
-    [self addSubview:symbol];
+    _symbolView = makeSymbolView(symbolName, 15.5, [NSColor controlAccentColor]);
+    _symbolView.frame = NSInsetRect(self.bounds, 5.0, 5.0);
+    [self addSubview:_symbolView];
     return self;
+}
+
+- (void)setShengLogo:(BOOL)shengLogo {
+    if (_shengLogo == shengLogo) return;
+    _shengLogo = shengLogo;
+    _symbolView.hidden = shengLogo;
+    [self setNeedsDisplay:YES];
+}
+
+- (void)setActive:(BOOL)active {
+    if (_active == active) return;
+    _active = active;
+    [self setNeedsDisplay:YES];
+}
+
+- (void)setInteractive:(BOOL)interactive {
+    if (_interactive == interactive) return;
+    _interactive = interactive;
+    if (!interactive) {
+        _hovered = NO;
+        _pressed = NO;
+        [self setNeedsDisplay:YES];
+    }
+    [self updateTrackingAreas];
+}
+
+- (void)updateTrackingAreas {
+    [super updateTrackingAreas];
+    if (_tracking) {
+        [self removeTrackingArea:_tracking];
+        _tracking = nil;
+    }
+    if (!self.onAction || !_interactive) return;
+    NSTrackingAreaOptions opts = NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways | NSTrackingInVisibleRect;
+    _tracking = [[NSTrackingArea alloc] initWithRect:NSZeroRect options:opts owner:self userInfo:nil];
+    [self addTrackingArea:_tracking];
+}
+
+- (void)setOnAction:(void (^)(void))onAction {
+    _onAction = [onAction copy];
+    [self updateTrackingAreas];
+}
+
+- (void)mouseEntered:(NSEvent *)e {
+    (void)e;
+    if (!_interactive) return;
+    _hovered = YES;
+    [self setNeedsDisplay:YES];
+}
+- (void)mouseExited:(NSEvent *)e {
+    (void)e;
+    _hovered = NO;
+    _pressed = NO;
+    [self setNeedsDisplay:YES];
+}
+- (void)mouseDown:(NSEvent *)e {
+    if (!self.onAction || !_interactive) { [super mouseDown:e]; return; }
+    _pressed = YES;
+    [self setNeedsDisplay:YES];
+}
+- (void)mouseUp:(NSEvent *)e {
+    if (!self.onAction || !_interactive) { [super mouseUp:e]; return; }
+    BOOL wasPressed = _pressed;
+    _pressed = NO;
+    _hovered = NSPointInRect([self convertPoint:e.locationInWindow fromView:nil], self.bounds);
+    [self setNeedsDisplay:YES];
+    if (wasPressed && _hovered) self.onAction();
+}
+
+- (void)drawXiaomiGlyphInRect:(NSRect)r {
+    // Modern minimalist Xiaomi "MI" vector glyph inside r (coordinate space: bottom-left origin).
+    CGFloat w = r.size.width, h = r.size.height;
+    CGFloat ox = r.origin.x, oy = r.origin.y;
+    CGFloat thick = MAX(1.8, w * 0.145);
+    [[NSColor whiteColor] setFill];
+
+    // Left vertical stem of 'm'
+    NSRectFillUsingOperation(NSMakeRect(ox, oy, thick, h), NSCompositingOperationSourceOver);
+    // Right vertical stem of 'm' (with rounded top-right shoulder)
+    CGFloat mRightX = ox + w * 0.56;
+    NSBezierPath *mPath = [NSBezierPath bezierPath];
+    CGFloat cornerR = h * 0.34;
+    [mPath moveToPoint:NSMakePoint(ox, oy + h)];
+    [mPath lineToPoint:NSMakePoint(mRightX + thick - cornerR, oy + h)];
+    [mPath appendBezierPathWithArcWithCenter:NSMakePoint(mRightX + thick - cornerR, oy + h - cornerR)
+                                      radius:cornerR startAngle:90 endAngle:0 clockwise:YES];
+    [mPath lineToPoint:NSMakePoint(mRightX + thick, oy)];
+    [mPath lineToPoint:NSMakePoint(mRightX, oy)];
+    [mPath lineToPoint:NSMakePoint(mRightX, oy + h - cornerR)];
+    [mPath appendBezierPathWithArcWithCenter:NSMakePoint(mRightX + thick - cornerR, oy + h - cornerR)
+                                      radius:MAX(0.5, cornerR - thick) startAngle:0 endAngle:90 clockwise:NO];
+    [mPath lineToPoint:NSMakePoint(ox, oy + h - thick)];
+    [mPath closePath];
+    [mPath fill];
+
+    // Inner middle stem of 'm'
+    CGFloat midX = ox + w * 0.28;
+    NSRectFillUsingOperation(NSMakeRect(midX, oy, thick, h * 0.64), NSCompositingOperationSourceOver);
+
+    // Right vertical bar of 'i'
+    CGFloat iX = ox + w - thick;
+    NSRectFillUsingOperation(NSMakeRect(iX, oy, thick, h), NSCompositingOperationSourceOver);
 }
 
 - (void)drawRect:(NSRect)dirtyRect {
     (void)dirtyRect;
-    NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, 0.5, 0.5) xRadius:kIconRadius
-                                                      yRadius:kIconRadius];
-    [[[NSColor controlAccentColor] colorWithAlphaComponent:0.16] setFill];
-    [p fill];
-    p.lineWidth = 0.5;
-    [[[NSColor controlAccentColor] colorWithAlphaComponent:0.28] setStroke];
-    [p stroke];
+    if (!_shengLogo) {
+        NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, 0.5, 0.5) xRadius:kIconRadius
+                                                          yRadius:kIconRadius];
+        [[[NSColor controlAccentColor] colorWithAlphaComponent:0.16] setFill];
+        [p fill];
+        p.lineWidth = 0.5;
+        [[[NSColor controlAccentColor] colorWithAlphaComponent:0.28] setStroke];
+        [p stroke];
+        return;
+    }
+
+    NSRect outer = NSInsetRect(self.bounds, 1.5, 1.5);
+    NSRect body = (_active || _pressed) ? NSInsetRect(outer, 0.8, 0.8) : outer;
+    CGFloat radius = body.size.width * 0.30; // Modern Xiaomi continuous-curve superellipse feel
+    NSBezierPath *squircle = [NSBezierPath bezierPathWithRoundedRect:body xRadius:radius yRadius:radius];
+
+    if (_active) {
+        NSBezierPath *ring = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, 0.75, 0.75)
+                                                             xRadius:radius + 1.5 yRadius:radius + 1.5];
+        [appsAccentColor() setStroke];
+        ring.lineWidth = 1.6;
+        [ring stroke];
+    }
+
+    BOOL dark = isDark(self.effectiveAppearance);
+    NSColor *topCol = dark ? [NSColor colorWithSRGBRed:1.00 green:0.45 blue:0.06 alpha:1.0]
+                           : [NSColor colorWithSRGBRed:0.23 green:0.25 blue:0.29 alpha:1.0];
+    NSColor *botCol = dark ? [NSColor colorWithSRGBRed:0.88 green:0.32 blue:0.00 alpha:1.0]
+                           : [NSColor colorWithSRGBRed:0.10 green:0.11 blue:0.13 alpha:1.0];
+    if (_hovered && !_pressed) {
+        topCol = [topCol blendedColorWithFraction:0.10 ofColor:[NSColor whiteColor]];
+    }
+
+    [NSGraphicsContext saveGraphicsState];
+    [squircle addClip];
+    NSGradient *grad = [[NSGradient alloc] initWithStartingColor:topCol endingColor:botCol];
+    [grad drawInRect:body angle:-90.0];
+    // Subtle top specular highlight for glass/ceramic depth
+    NSRect shine = NSMakeRect(body.origin.x, body.origin.y + body.size.height * 0.52,
+                              body.size.width, body.size.height * 0.48);
+    NSGradient *spec = [[NSGradient alloc] initWithStartingColor:[NSColor colorWithWhite:1.0 alpha:0.20]
+                                                     endingColor:[NSColor colorWithWhite:1.0 alpha:0.0]];
+    [spec drawInRect:shine angle:-90.0];
+    [NSGraphicsContext restoreGraphicsState];
+
+    squircle.lineWidth = 0.5;
+    [[NSColor colorWithWhite:1.0 alpha:(dark ? 0.28 : 0.18)] setStroke];
+    [squircle stroke];
+
+    // Draw crisp white MI vector mark centered inside the squircle
+    CGFloat gw = body.size.width * 0.56, gh = body.size.height * 0.36;
+    NSRect gr = NSMakeRect(body.origin.x + (body.size.width - gw) * 0.5,
+                           body.origin.y + (body.size.height - gh) * 0.5,
+                           gw, gh);
+    [self drawXiaomiGlyphInRect:gr];
 }
 
 @end
@@ -750,6 +985,551 @@ static void appendSmoothCurve(CGContextRef ctx, const CGPoint pts[kErhaiSparklin
 
 @end
 
+#pragma mark - Core mini load bars
+
+// Lightweight single-view horizontal load bars drawn purely with NSRectFill inside drawRect:.
+// Zero timers, zero extra layers, zero history buffers.
+@interface ErhaiCoreBarsView : NSView
+- (void)setValues:(const double *)values count:(unsigned)count;
+@end
+
+@implementation ErhaiCoreBarsView {
+    double _values[4];
+    unsigned _count;
+}
+
+- (void)setValues:(const double *)values count:(unsigned)count {
+    unsigned n = MIN(count, 4u);
+    BOOL changed = (n != _count);
+    for (unsigned i = 0; i < n; ++i) {
+        double v = isfinite(values[i]) ? MAX(0.0, MIN(100.0, values[i])) : -1.0;
+        if (v != _values[i]) { _values[i] = v; changed = YES; }
+    }
+    _count = n;
+    if (changed) [self setNeedsDisplay:YES];
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    if (_count == 0) return;
+    NSRect b = self.bounds;
+    CGFloat gap = b.size.width < 40 ? 2.0 : 3.0;
+    CGFloat barH = 4.5;
+    CGFloat y = floor((b.size.height - barH) * 0.5);
+    CGFloat availW = MAX(4.0, b.size.width - gap * (CGFloat)(_count - 1));
+    CGFloat barW = floor(availW / (CGFloat)_count);
+    for (unsigned i = 0; i < _count; ++i) {
+        CGFloat x = (CGFloat)i * (barW + gap);
+        NSBezierPath *track = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(x, y, barW, barH) xRadius:2.25 yRadius:2.25];
+        [trackColor() setFill];
+        [track fill];
+        double v = _values[i];
+        if (v <= 0.0) continue;
+        CGFloat fillW = MAX(1.0, (CGFloat)(v / 100.0) * barW);
+        [NSGraphicsContext saveGraphicsState];
+        [track addClip];
+        [coreLoadColor(v) setFill];
+        NSRectFillUsingOperation(NSMakeRect(x, y, MIN(fillW, barW), barH), NSCompositingOperationSourceOver);
+        [NSGraphicsContext restoreGraphicsState];
+    }
+}
+
+@end
+
+#pragma mark - Power flow breakdown bar
+
+// Extensible segmented horizontal bar showing where power flows (e.g. battery charge vs system load).
+@interface ErhaiPowerFlowBarView : NSView
+- (void)setTitle:(NSString *)title
+        segments:(NSArray<NSNumber *> *)fractions
+          colors:(NSArray<NSColor *> *)colors
+          legend:(NSArray<NSString *> *)labels
+    readings:(NSArray<NSString *> *)readings;
+@end
+
+@implementation ErhaiPowerFlowBarView {
+    NSString *_title;
+    NSArray<NSNumber *> *_fractions;
+    NSArray<NSColor *> *_colors;
+    NSArray<NSString *> *_legend;
+    NSArray<NSString *> *_readings;
+}
+
+- (BOOL)isFlipped { return YES; }
+
+- (void)setTitle:(NSString *)title
+        segments:(NSArray<NSNumber *> *)fractions
+          colors:(NSArray<NSColor *> *)colors
+          legend:(NSArray<NSString *> *)labels
+    readings:(NSArray<NSString *> *)readings {
+    if ([_title isEqualToString:title] && [_fractions isEqualToArray:fractions] && [_legend isEqualToArray:labels] && [_readings isEqualToArray:readings] && [_colors isEqualToArray:colors]) return;
+    _title = [title copy];
+    _fractions = [fractions copy];
+    _colors = [colors copy];
+    _legend = [labels copy];
+    _readings = [readings copy];
+    [self setNeedsDisplay:YES];
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    if (_title.length == 0 && _fractions.count == 0) return;
+    NSRect b = self.bounds;
+    CGFloat x = kInset;
+    CGFloat w = MAX(10.0, b.size.width - 2.0 * kInset);
+
+    NSDictionary *titleAttrs = @{ NSFontAttributeName: digitFont(10.0, NSFontWeightMedium),
+                                  NSForegroundColorAttributeName: [NSColor secondaryLabelColor] };
+    if (_title.length > 0) {
+        [_title drawAtPoint:NSMakePoint(x, 0.0) withAttributes:titleAttrs];
+    }
+
+    CGFloat barY = 13.0, barH = 6.0;
+    NSRect barRect = NSMakeRect(x, barY, w, barH);
+    NSBezierPath *capsule = [NSBezierPath bezierPathWithRoundedRect:barRect xRadius:3.0 yRadius:3.0];
+    [trackColor() setFill];
+    [capsule fill];
+
+    if (_fractions.count > 0) {
+        [NSGraphicsContext saveGraphicsState];
+        [capsule addClip];
+        CGFloat cx = x;
+        for (NSUInteger i = 0; i < _fractions.count; ++i) {
+            double f = MAX(0.0, MIN(1.0, _fractions[i].doubleValue));
+            if (f <= 0.001) continue;
+            CGFloat segW = (i + 1 == _fractions.count) ? (x + w - cx) : (CGFloat)f * w;
+            NSColor *c = i < _colors.count ? _colors[i] : [NSColor controlAccentColor];
+            [c setFill];
+            NSRectFillUsingOperation(NSMakeRect(cx, barY, segW, barH), NSCompositingOperationSourceOver);
+            cx += segW;
+            if (cx >= x + w) break;
+        }
+        [NSGraphicsContext restoreGraphicsState];
+    }
+
+    CGFloat ly = barY + barH + 4.0;
+    CGFloat column = floor(w / MAX(1u, _legend.count));
+    for (NSUInteger i = 0; i < _legend.count; ++i) {
+        CGFloat lx = x + column * i;
+        NSColor *accent = _colors[i];
+        [accent setFill];
+        [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(lx,ly+2,3,27) xRadius:1.5 yRadius:1.5] fill];
+        [_legend[i] drawAtPoint:NSMakePoint(lx+8,ly) withAttributes:@{
+            NSFontAttributeName:textFont(10.5,NSFontWeightMedium),
+            NSForegroundColorAttributeName:NSColor.secondaryLabelColor}];
+        [_readings[i] drawAtPoint:NSMakePoint(lx+8,ly+13) withAttributes:@{
+            NSFontAttributeName:digitFont(13,NSFontWeightSemibold),
+            NSForegroundColorAttributeName:NSColor.labelColor}];
+    }
+}
+
+@end
+
+#pragma mark - On-demand process list
+
+@interface ErhaiProcItem : NSObject
+@property (nonatomic, copy) NSString *name;
+@property (nonatomic, strong, nullable) NSImage *icon;
+@property (nonatomic, assign) double value; // CPU% or resident MB
+@end
+
+@implementation ErhaiProcItem
+@end
+
+@interface ErhaiProcessListView : NSView <NSViewToolTipOwner>
+@property (nonatomic, assign) BOOL twoColumn;
+@property (nonatomic, copy, nullable) NSString *footerText;
+- (void)setItems:(NSArray<ErhaiProcItem *> *)items maxVal:(double)maxVal isMemory:(BOOL)isMemory;
+@end
+
+@implementation ErhaiProcessListView {
+    NSArray<ErhaiProcItem *> *_items;
+    double _maxVal;
+    BOOL _isMemory;
+    NSMutableArray<NSString *> *_toolTips;
+}
+
+- (BOOL)isFlipped { return YES; }
+
+- (void)setItems:(NSArray<ErhaiProcItem *> *)items maxVal:(double)maxVal isMemory:(BOOL)isMemory {
+    _items = [items copy] ?: @[];
+    _maxVal = maxVal > 0.001 ? maxVal : 1.0;
+    _isMemory = isMemory;
+    [self rebuildToolTips];
+    [self setNeedsDisplay:YES];
+}
+
+- (void)setFrame:(NSRect)frame {
+    BOOL sizeChanged = !NSEqualSizes(self.frame.size, frame.size);
+    [super setFrame:frame];
+    if (sizeChanged && _items.count > 0) [self rebuildToolTips];
+}
+
+- (NSString *)view:(NSView *)view stringForToolTip:(NSToolTipTag)tag point:(NSPoint)point userData:(void *)data {
+    (void)view; (void)tag; (void)point;
+    NSUInteger idx = (NSUInteger)(uintptr_t)data;
+    return idx < _toolTips.count ? _toolTips[idx] : @"";
+}
+
+- (void)rebuildToolTips {
+    [self removeAllToolTips];
+    _toolTips = [NSMutableArray arrayWithCapacity:_items.count];
+    NSRect b = self.bounds;
+    if (_twoColumn) {
+        CGFloat colGap = 14.0;
+        CGFloat colW = floor((b.size.width - 2.0 * kInset - colGap) * 0.5);
+        for (NSUInteger i = 0; i < _items.count && i < 6; ++i) {
+            ErhaiProcItem *it = _items[i];
+            NSUInteger col = i % 2;
+            NSUInteger row = i / 2;
+            CGFloat x = kInset + (CGFloat)col * (colW + colGap);
+            CGFloat y = 6.0 + (CGFloat)row * 16.0;
+            [_toolTips addObject:[NSString stringWithFormat:@"%@ · %.1f%%", it.name, it.value]];
+            [self addToolTipRect:NSMakeRect(x, y, colW, 15.0) owner:self userData:(void *)(uintptr_t)i];
+        }
+    } else {
+        for (NSUInteger i = 0; i < _items.count && i < 4; ++i) {
+            ErhaiProcItem *it = _items[i];
+            double mb = it.value;
+            NSString *valStr = mb >= 1024.0 ? [NSString stringWithFormat:@"%.2f GB", mb / 1024.0]
+                                            : [NSString stringWithFormat:@"%.0f MB", mb];
+            CGFloat y = 6.0 + (CGFloat)i * 16.0;
+            [_toolTips addObject:[NSString stringWithFormat:@"%@ · %@", it.name, valStr]];
+            [self addToolTipRect:NSMakeRect(kInset, y, MAX(10.0, b.size.width - 2.0 * kInset), 15.0)
+                           owner:self
+                        userData:(void *)(uintptr_t)i];
+        }
+    }
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    NSRect b = self.bounds;
+    [hairlineColor() setFill];
+    NSRectFillUsingOperation(NSMakeRect(kInset, 0, MAX(0.0, b.size.width - 2.0 * kInset), 0.5),
+                             NSCompositingOperationSourceOver);
+
+    NSFont *nameFont = textFont(10.0, NSFontWeightRegular);
+    NSFont *valFont = digitFont(10.0, NSFontWeightMedium);
+    NSDictionary *nameAttrs = @{ NSFontAttributeName: nameFont, NSForegroundColorAttributeName: [NSColor labelColor] };
+    NSDictionary *valAttrs = @{ NSFontAttributeName: valFont, NSForegroundColorAttributeName: [NSColor secondaryLabelColor] };
+
+    if (_items.count == 0) {
+        NSString *empty = L(@"apps.empty");
+        [empty drawAtPoint:NSMakePoint(kInset, 8.0)
+            withAttributes:@{ NSFontAttributeName: nameFont, NSForegroundColorAttributeName: [NSColor tertiaryLabelColor] }];
+        return;
+    }
+
+    NSColor *barCol = _isMemory ? [NSColor systemGrayColor] : appsAccentColor();
+    NSMutableParagraphStyle *ps = [[NSMutableParagraphStyle alloc] init];
+    ps.lineBreakMode = NSLineBreakByTruncatingTail;
+    NSMutableDictionary *na = [nameAttrs mutableCopy];
+    na[NSParagraphStyleAttributeName] = ps;
+
+    if (_twoColumn) {
+        CGFloat colGap = 14.0;
+        CGFloat colW = floor((b.size.width - 2.0 * kInset - colGap) * 0.5);
+        for (NSUInteger i = 0; i < _items.count && i < 6; ++i) {
+            ErhaiProcItem *it = _items[i];
+            NSUInteger col = i % 2;
+            NSUInteger row = i / 2;
+            CGFloat x = kInset + (CGFloat)col * (colW + colGap);
+            CGFloat y = 5.0 + (CGFloat)row * 14.5;
+            NSString *valStr = [NSString stringWithFormat:@"%.1f%%", it.value];
+            NSSize valSz = [valStr sizeWithAttributes:valAttrs];
+            CGFloat valX = x + colW - ceil(valSz.width);
+
+            CGFloat barX, barW;
+            if (it.icon) {
+                [it.icon drawInRect:NSMakeRect(x, y, 13.5, 13.5)
+                           fromRect:NSZeroRect
+                          operation:NSCompositingOperationSourceOver
+                           fraction:1.0
+                     respectFlipped:YES
+                              hints:nil];
+                barX = x + 18.0;
+                barW = MAX(24.0, valX - barX - 6.0);
+            } else {
+                barW = 28.0;
+                barX = valX - barW - 5.0;
+                CGFloat nameW = MAX(20.0, barX - x - 4.0);
+                [it.name drawInRect:NSMakeRect(x, y, nameW, 13.5) withAttributes:na];
+            }
+
+            NSRect tr = NSMakeRect(barX, y + 4.5, barW, 4.0);
+            NSBezierPath *tp = [NSBezierPath bezierPathWithRoundedRect:tr xRadius:2.0 yRadius:2.0];
+            [trackColor() setFill];
+            [tp fill];
+            double frac = MAX(0.0, MIN(1.0, it.value / _maxVal));
+            if (frac > 0.02) {
+                [NSGraphicsContext saveGraphicsState];
+                [tp addClip];
+                [barCol setFill];
+                NSRectFillUsingOperation(NSMakeRect(barX, y + 4.5, MAX(4.0, (CGFloat)frac * barW), 4.0),
+                                         NSCompositingOperationSourceOver);
+                [NSGraphicsContext restoreGraphicsState];
+            }
+            [valStr drawAtPoint:NSMakePoint(valX, y) withAttributes:valAttrs];
+        }
+        if (_footerText.length > 0) {
+            NSDictionary *fa = @{ NSFontAttributeName: textFont(9.0, NSFontWeightRegular),
+                                  NSForegroundColorAttributeName: [NSColor tertiaryLabelColor] };
+            [_footerText drawAtPoint:NSMakePoint(kInset, 49.0) withAttributes:fa];
+        }
+    } else {
+        for (NSUInteger i = 0; i < _items.count && i < 4; ++i) {
+            ErhaiProcItem *it = _items[i];
+            CGFloat y = 5.0 + (CGFloat)i * 14.5;
+            double mb = it.value;
+            NSString *valStr = mb >= 1024.0 ? [NSString stringWithFormat:@"%.2f GB", mb / 1024.0]
+                                            : [NSString stringWithFormat:@"%.0f MB", mb];
+            NSSize valSz = [valStr sizeWithAttributes:valAttrs];
+            CGFloat valX = b.size.width - kInset - ceil(valSz.width);
+
+            if (it.icon) {
+                [it.icon drawInRect:NSMakeRect(kInset, y, 13.5, 13.5)
+                           fromRect:NSZeroRect
+                          operation:NSCompositingOperationSourceOver
+                           fraction:1.0
+                     respectFlipped:YES
+                              hints:nil];
+                CGFloat barX = kInset + 18.0;
+                CGFloat barW = MAX(20.0, valX - barX - 6.0);
+                NSRect tr = NSMakeRect(barX, y + 4.5, barW, 4.0);
+                NSBezierPath *tp = [NSBezierPath bezierPathWithRoundedRect:tr xRadius:2.0 yRadius:2.0];
+                [trackColor() setFill];
+                [tp fill];
+                double frac = MAX(0.0, MIN(1.0, mb / _maxVal));
+                if (frac > 0.02) {
+                    [NSGraphicsContext saveGraphicsState];
+                    [tp addClip];
+                    [barCol setFill];
+                    NSRectFillUsingOperation(NSMakeRect(barX, y + 4.5, MAX(4.0, (CGFloat)frac * barW), 4.0),
+                                             NSCompositingOperationSourceOver);
+                    [NSGraphicsContext restoreGraphicsState];
+                }
+            } else {
+                CGFloat nameW = MAX(24.0, valX - kInset - 4.0);
+                [it.name drawInRect:NSMakeRect(kInset, y, nameW, 13.5) withAttributes:na];
+            }
+            [valStr drawAtPoint:NSMakePoint(valX, y) withAttributes:valAttrs];
+        }
+    }
+}
+
+@end
+
+static NSString *erhaiOuterAppBundlePath(pid_t pid) {
+    char pathBuf[PROC_PIDPATHINFO_MAXSIZE] = {0};
+    if (proc_pidpath(pid, pathBuf, (uint32_t)sizeof(pathBuf)) <= 0 || !pathBuf[0]) return nil;
+    NSString *full = [NSString stringWithUTF8String:pathBuf];
+    if (!full) return nil;
+    NSRange appRange = [full rangeOfString:@".app/"];
+    if (appRange.location != NSNotFound) {
+        return [full substringToIndex:appRange.location + 4];
+    }
+    if ([full hasSuffix:@".app"]) return full;
+    return nil;
+}
+
+static NSImage *erhaiCachedIconForAppPath(NSString *appPath) {
+    static NSCache<NSString *, NSImage *> *cache;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        cache = [[NSCache alloc] init];
+        cache.countLimit = 96;
+    });
+    if (!appPath.length) return nil;
+    NSImage *img = [cache objectForKey:appPath];
+    if (img) return img;
+    img = [[NSWorkspace sharedWorkspace] iconForFile:appPath];
+    if (img) [cache setObject:img forKey:appPath];
+    return img;
+}
+
+static void erhaiSampleTopProcesses(NSMutableDictionary<NSNumber *, NSNumber *> *prevCpuNs,
+                                    CFAbsoluteTime *prevStamp,
+                                    NSArray<ErhaiProcItem *> **outCpuItems, double *outCpuMax,
+                                    NSArray<ErhaiProcItem *> **outMemItems, double *outMemMax) {
+    *outCpuItems = @[];
+    *outMemItems = @[];
+    *outCpuMax = 1.0;
+    *outMemMax = 1.0;
+
+    int cap = proc_listallpids(NULL, 0);
+    if (cap <= 0) return;
+    cap += 64;
+    pid_t *pids = (pid_t *)malloc((size_t)cap * sizeof(pid_t));
+    if (!pids) return;
+    int n = proc_listallpids(pids, cap * (int)sizeof(pid_t));
+    if (n <= 0) { free(pids); return; }
+
+    mach_timebase_info_data_t tb = {1, 1};
+    mach_timebase_info(&tb);
+    double toNs = (double)tb.numer / (double)tb.denom;
+
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    double dtNs = (*prevStamp > 0.0 && now > *prevStamp) ? (now - *prevStamp) * 1e9 : 0.0;
+    BOOL hasBaseline = dtNs > 1e7 && prevCpuNs.count > 0;
+
+    NSMutableDictionary<NSNumber *, NSNumber *> *nextCpuNs = [NSMutableDictionary dictionaryWithCapacity:(NSUInteger)n];
+    NSMutableDictionary<NSString *, ErhaiProcItem *> *cpuGroups = [NSMutableDictionary dictionary];
+    NSMutableDictionary<NSString *, ErhaiProcItem *> *memGroups = [NSMutableDictionary dictionary];
+
+    for (int i = 0; i < n; ++i) {
+        pid_t pid = pids[i];
+        if (pid <= 0) continue;
+        struct proc_taskinfo ti;
+        if (proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &ti, (int)sizeof(ti)) != (int)sizeof(ti)) continue;
+        char rawName[64] = {0};
+        if (proc_name(pid, rawName, (uint32_t)sizeof(rawName)) <= 0 || !rawName[0]) continue;
+
+        uint64_t totalNs = (uint64_t)((double)(ti.pti_total_user + ti.pti_total_system) * toNs);
+        nextCpuNs[@(pid)] = @(totalNs);
+
+        NSString *outerApp = erhaiOuterAppBundlePath(pid);
+        NSString *groupKey = outerApp ?: [NSString stringWithFormat:@"bin:%s", rawName];
+        NSString *displayName = outerApp ? outerApp.lastPathComponent.stringByDeletingPathExtension
+                                         : [NSString stringWithUTF8String:rawName];
+        if (!displayName.length) continue;
+
+        double mb = (double)ti.pti_resident_size / (1024.0 * 1024.0);
+        if (mb >= 1.0) {
+            ErhaiProcItem *mi = memGroups[groupKey];
+            if (!mi) {
+                mi = [[ErhaiProcItem alloc] init];
+                mi.name = displayName;
+                mi.icon = outerApp ? erhaiCachedIconForAppPath(outerApp) : nil;
+                mi.value = 0.0;
+                memGroups[groupKey] = mi;
+            }
+            mi.value += mb;
+        }
+
+        if (hasBaseline) {
+            NSNumber *prev = prevCpuNs[@(pid)];
+            if (prev && totalNs >= prev.unsignedLongLongValue) {
+                double pct = (double)(totalNs - prev.unsignedLongLongValue) / dtNs * 100.0;
+                if (pct >= 0.05) {
+                    ErhaiProcItem *ci = cpuGroups[groupKey];
+                    if (!ci) {
+                        ci = [[ErhaiProcItem alloc] init];
+                        ci.name = displayName;
+                        ci.icon = outerApp ? erhaiCachedIconForAppPath(outerApp) : nil;
+                        ci.value = 0.0;
+                        cpuGroups[groupKey] = ci;
+                    }
+                    ci.value += pct;
+                }
+            }
+        }
+    }
+
+    [prevCpuNs setDictionary:nextCpuNs];
+    *prevStamp = now;
+    free(pids);
+
+    NSComparator desc = ^NSComparisonResult(ErhaiProcItem *a, ErhaiProcItem *b) {
+        if (a.value > b.value) return NSOrderedAscending;
+        if (a.value < b.value) return NSOrderedDescending;
+        return NSOrderedSame;
+    };
+
+    if (cpuGroups.count > 0) {
+        NSArray<ErhaiProcItem *> *sorted = [cpuGroups.allValues sortedArrayUsingComparator:desc];
+        NSUInteger take = MIN(sorted.count, 6u);
+        *outCpuItems = [sorted subarrayWithRange:NSMakeRange(0, take)];
+        *outCpuMax = MAX(1.0, (*outCpuItems)[0].value);
+    }
+    if (memGroups.count > 0) {
+        NSArray<ErhaiProcItem *> *sorted = [memGroups.allValues sortedArrayUsingComparator:desc];
+        NSUInteger take = MIN(sorted.count, 4u);
+        *outMemItems = [sorted subarrayWithRange:NSMakeRange(0, take)];
+        *outMemMax = MAX(1.0, (*outMemItems)[0].value);
+    }
+}
+
+#pragma mark - Compact Hardware 2x2 Grid
+
+@interface ErhaiHwGridView : NSView
+- (void)setDisplayKey:(NSString *)dk val:(NSString *)dv
+           storageKey:(NSString *)sk val:(NSString *)sv
+            uptimeKey:(NSString *)uk val:(NSString *)uv
+               sysKey:(NSString *)yk val:(NSString *)yv;
+@end
+
+@implementation ErhaiHwGridView {
+    NSString *_keys[4];
+    NSString *_vals[4];
+}
+
+- (BOOL)isFlipped { return YES; }
+
+- (void)setDisplayKey:(NSString *)dk val:(NSString *)dv
+           storageKey:(NSString *)sk val:(NSString *)sv
+            uptimeKey:(NSString *)uk val:(NSString *)uv
+               sysKey:(NSString *)yk val:(NSString *)yv {
+    NSString *nk[4] = { dk ?: @"", sk ?: @"", uk ?: @"", yk ?: @"" };
+    NSString *nv[4] = { dv ?: @"--", sv ?: @"--", uv ?: @"--", yv ?: @"--" };
+    BOOL changed = NO;
+    for (int i = 0; i < 4; ++i) {
+        if (![_keys[i] isEqualToString:nk[i]] || ![_vals[i] isEqualToString:nv[i]]) {
+            _keys[i] = [nk[i] copy];
+            _vals[i] = [nv[i] copy];
+            changed = YES;
+        }
+    }
+    if (changed) [self setNeedsDisplay:YES];
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    NSRect b = self.bounds;
+    CGFloat gap = 4.0;
+    CGFloat cellW = floor((b.size.width - 2.0 * kInset - gap) * 0.5);
+    CGFloat cellH = 19.0;
+
+    NSColor *tileBg = dynamicColor([NSColor colorWithWhite:0.0 alpha:0.038],
+                                   [NSColor colorWithWhite:1.0 alpha:0.045]);
+    NSColor *tileStroke = [[NSColor separatorColor] colorWithAlphaComponent:0.25];
+    NSFont *kf = textFont(9.5, NSFontWeightRegular);
+    NSFont *vf = digitFont(9.8, NSFontWeightMedium);
+    NSMutableParagraphStyle *ps = [[NSMutableParagraphStyle alloc] init];
+    ps.lineBreakMode = NSLineBreakByTruncatingTail;
+    NSDictionary *ka = @{ NSFontAttributeName: kf, NSForegroundColorAttributeName: [NSColor tertiaryLabelColor] };
+    NSDictionary *va = @{ NSFontAttributeName: vf, NSForegroundColorAttributeName: [NSColor secondaryLabelColor],
+                          NSParagraphStyleAttributeName: ps };
+
+    for (int i = 0; i < 4; ++i) {
+        int col = i % 2, row = i / 2;
+        CGFloat x = kInset + (CGFloat)col * (cellW + gap);
+        CGFloat y = (CGFloat)row * (cellH + gap);
+        NSRect cell = NSMakeRect(x, y, cellW, cellH);
+        NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:cell xRadius:5.0 yRadius:5.0];
+        [tileBg setFill];
+        [p fill];
+        p.lineWidth = 0.5;
+        [tileStroke setStroke];
+        [p stroke];
+
+        NSString *k = _keys[i] ?: @"";
+        NSString *v = _vals[i] ?: @"--";
+        NSSize ksz = [k sizeWithAttributes:ka];
+        CGFloat textY = y + floor((cellH - ksz.height) * 0.5);
+        [k drawAtPoint:NSMakePoint(x + 5.0, textY) withAttributes:ka];
+        CGFloat valX = x + 5.0 + ceil(ksz.width) + 3.0;
+        CGFloat valW = MAX(8.0, (x + cellW - 5.0) - valX);
+        NSSize vsz = [v sizeWithAttributes:va];
+        CGFloat drawW = MIN(ceil(vsz.width), valW);
+        CGFloat drawX = x + cellW - 5.0 - drawW;
+        if (drawX < valX) { drawX = valX; drawW = valW; }
+        [v drawInRect:NSMakeRect(drawX, textY, drawW, ceil(vsz.height)) withAttributes:va];
+    }
+}
+
+@end
+
 #pragma mark - Detail list
 
 // Key and value rows below a hairline. A key takes the width its text needs and the value, right-aligned, the rest;
@@ -758,6 +1538,10 @@ static void appendSmoothCurve(CGContextRef ctx, const CGPoint pts[kErhaiSparklin
 - (instancetype)initWithFontSize:(CGFloat)fontSize;
 - (NSTextField *)addRow:(NSString *)key;
 - (void)setKey:(NSString *)key ofRow:(NSTextField *)row;
+- (void)setKeyColor:(nullable NSColor *)color ofRow:(NSTextField *)row;
+- (void)setValueColor:(nullable NSColor *)color ofRow:(NSTextField *)row;
+- (void)setAttributedValue:(nullable NSAttributedString *)attr ofRow:(NSTextField *)row;
+- (void)setAccessory:(nullable NSView *)view width:(CGFloat)width ofRow:(NSTextField *)row;
 // A nil value hides the row; returns whether the row's visibility changed.
 - (BOOL)setValue:(nullable NSString *)value ofRow:(NSTextField *)row;
 // Places the visible rows and returns the height, 0 when none is visible.
@@ -770,6 +1554,8 @@ static void appendSmoothCurve(CGContextRef ctx, const CGPoint pts[kErhaiSparklin
     ErhaiHairlineView *_line;
     NSMutableArray<NSTextField *> *_keys;
     NSMutableArray<NSTextField *> *_values;
+    NSMutableArray<id> *_accessories;
+    NSMutableArray<NSNumber *> *_accessoryWidths;
 }
 
 - (instancetype)initWithFontSize:(CGFloat)fontSize {
@@ -780,6 +1566,8 @@ static void appendSmoothCurve(CGContextRef ctx, const CGPoint pts[kErhaiSparklin
     [self addSubview:_line];
     _keys = [NSMutableArray array];
     _values = [NSMutableArray array];
+    _accessories = [NSMutableArray array];
+    _accessoryWidths = [NSMutableArray array];
     return self;
 }
 
@@ -794,6 +1582,8 @@ static void appendSmoothCurve(CGContextRef ctx, const CGPoint pts[kErhaiSparklin
     [self addSubview:v];
     [_keys addObject:k];
     [_values addObject:v];
+    [_accessories addObject:[NSNull null]];
+    [_accessoryWidths addObject:@0];
     return v;
 }
 
@@ -801,26 +1591,73 @@ static void appendSmoothCurve(CGContextRef ctx, const CGPoint pts[kErhaiSparklin
     if (setText(_keys[[_values indexOfObjectIdenticalTo:row]], key) && _width > 0) [self layoutWithWidth:_width];
 }
 
+- (void)setKeyColor:(NSColor *)color ofRow:(NSTextField *)row {
+    NSUInteger idx = [_values indexOfObjectIdenticalTo:row];
+    if (idx == NSNotFound) return;
+    NSColor *target = color ?: [NSColor tertiaryLabelColor];
+    if (![_keys[idx].textColor isEqual:target]) _keys[idx].textColor = target;
+}
+
+- (void)setValueColor:(NSColor *)color ofRow:(NSTextField *)row {
+    NSColor *target = color ?: [NSColor secondaryLabelColor];
+    if (![row.textColor isEqual:target]) row.textColor = target;
+}
+
+- (void)setAttributedValue:(NSAttributedString *)attr ofRow:(NSTextField *)row {
+    if (!attr) return;
+    if (![row.attributedStringValue isEqualToAttributedString:attr]) {
+        row.attributedStringValue = attr;
+    }
+}
+
+- (void)setAccessory:(NSView *)view width:(CGFloat)width ofRow:(NSTextField *)row {
+    NSUInteger idx = [_values indexOfObjectIdenticalTo:row];
+    if (idx == NSNotFound) return;
+    id old = _accessories[idx];
+    if (old != [NSNull null] && old != view) [(NSView *)old removeFromSuperview];
+    if (view) {
+        if (view.superview != self) [self addSubview:view];
+        view.hidden = row.hidden;
+        _accessories[idx] = view;
+        _accessoryWidths[idx] = @(width);
+    } else {
+        _accessories[idx] = [NSNull null];
+        _accessoryWidths[idx] = @0;
+    }
+}
+
 - (BOOL)setValue:(NSString *)value ofRow:(NSTextField *)row {
     BOOL hidden = value == nil;
     if (value) setText(row, value);
+    NSUInteger idx = [_values indexOfObjectIdenticalTo:row];
     if (row.hidden == hidden) return NO;
-    row.hidden = _keys[[_values indexOfObjectIdenticalTo:row]].hidden = hidden;
+    row.hidden = _keys[idx].hidden = hidden;
+    id acc = _accessories[idx];
+    if (acc != [NSNull null]) ((NSView *)acc).hidden = hidden;
     return YES;
 }
 
 - (CGFloat)layoutWithWidth:(CGFloat)width {
     _width = width;
-    CGFloat y = 6.0;
+    CGFloat y = 5.0;
     for (NSUInteger i = 0; i < _values.count; ++i) {
         if (_values[i].hidden) continue;
         CGFloat keyW = labelWidth(_keys[i], _keys[i].stringValue);
-        _keys[i].frame = NSMakeRect(kInset, y, keyW, 14.0);
-        _values[i].frame = NSMakeRect(kInset + keyW + 2.0, y, width - 2.0 * kInset - keyW - 2.0, 14.0);
+        _keys[i].frame = NSMakeRect(kInset, y, keyW, 13.0);
+        CGFloat accW = _accessoryWidths[i].doubleValue;
+        id acc = _accessories[i];
+        if (acc != [NSNull null] && accW > 0.0) {
+            CGFloat accX = kInset + keyW + 6.0;
+            ((NSView *)acc).frame = NSMakeRect(accX, y, accW, 13.0);
+            CGFloat valX = accX + accW + 4.0;
+            _values[i].frame = NSMakeRect(valX, y, MAX(0.0, width - kInset - valX), 13.0);
+        } else {
+            _values[i].frame = NSMakeRect(kInset + keyW + 2.0, y, width - 2.0 * kInset - keyW - 2.0, 13.0);
+        }
         y += kRowPitch;
     }
     _line.frame = NSMakeRect(kInset, 0, width - 2.0 * kInset, 1.0);
-    return y == 6.0 ? 0.0 : y;
+    return y == 5.0 ? 0.0 : y;
 }
 
 @end
@@ -1028,8 +1865,18 @@ static const ErhaiFlagBox kPanelBoxes[] = {
     NSTextField *_gpuPct,*_gpuTemp,*_gpuLevel,*_gpuName,*_gpuLoad,*_gpuHeat;
     NSTextField *_flowRow,*_meanRow;
     ErhaiFlippedView *_headerRow;
+    ErhaiSquircleIconView *_logoView;
     NSTextField *_titleLabel;
+    ErhaiPillView *_appsBadgePill;
     ErhaiPillView *_versionPill;
+    BOOL _appsMode;
+    ErhaiProcessListView *_cpuAppsView;
+    ErhaiProcessListView *_memAppsView;
+    NSMutableDictionary<NSNumber *, NSNumber *> *_prevProcCpuNs;
+    CFAbsoluteTime _prevProcStamp;
+    dispatch_queue_t _appsSampleQueue;
+    BOOL _appsSamplingInFlight;
+    BOOL _appsSamplingPending;
     NSTextField *_macOSField;
     ErhaiPillView *_authorPill;
     ErhaiCircleIconButton *_moreBtn;
@@ -1046,7 +1893,11 @@ static const ErhaiFlagBox kPanelBoxes[] = {
     ErhaiDetailList *_cpuDetail;
     NSTextField *_cpuLoadRow;
     NSTextField *_cpuSplitRow;
+    BOOL _preparingExpansion;
     NSTextField *_cpuClusterRow[kErhaiMaxClusters];
+    ErhaiCoreBarsView *_cpuCoreBars[3];
+    ErhaiPowerFlowBarView *_powerFlowBar;
+    BOOL _powerFlowVisible;
 
     ErhaiBentoCardView *_memCard;
     NSImageView *_memSymbolView;
@@ -1090,6 +1941,8 @@ static const ErhaiFlagBox kPanelBoxes[] = {
 
     ErhaiBentoCardView *_hwCard;
     ErhaiDetailList *_hwDetail;
+    ErhaiHwGridView *_hwGridView;
+    NSString *_hwDisplayVal, *_hwStorageVal, *_hwUptimeVal, *_hwSystemVal;
     NSTextField *_hwGpuRow;
     NSTextField *_hwDisplayRow;
     NSTextField *_hwStorageRow;
@@ -1151,6 +2004,7 @@ static const ErhaiFlagBox kPanelBoxes[] = {
     _scroll.hasHorizontalScroller = NO;
     _scroll.autohidesScrollers = YES;
     _scroll.verticalScrollElasticity = NSScrollElasticityNone;
+    _scroll.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     _document = [[ErhaiFlippedView alloc] initWithFrame:initRect];
     _scroll.documentView = _document;
     [_container addSubview:_scroll];
@@ -1192,15 +2046,30 @@ static NSTextField *addLabel(NSView *parent, NSFont *font, NSColor *color, NSTex
 - (void)buildHeader {
     _headerRow = [[ErhaiFlippedView alloc] initWithFrame:NSMakeRect(kPadX, kHeaderTop, kInnerWidth, 38.0)];
     [_container addSubview:_headerRow];
-    [_headerRow addSubview:[[ErhaiSquircleIconView alloc] initWithFrame:NSMakeRect(0, 2.0, 34.0, 34.0)
-                                                             symbolName:_model.deviceSymbol]];
+    __weak typeof(self) weakSelf = self;
+    _logoView = [[ErhaiSquircleIconView alloc] initWithFrame:NSMakeRect(0, 2.0, 34.0, 34.0)
+                                                  symbolName:_model.deviceSymbol];
+    _logoView.shengLogo = _model.sheng;
+    if (_model.sheng) {
+        _logoView.onAction = ^{
+            ErhaiStatusPopoverController *s = weakSelf;
+            if (!s) return;
+            [s toggleAppsMode];
+        };
+    }
+    [self syncLogoInteractivity];
+    [_headerRow addSubview:_logoView];
 
     _titleLabel = addLabel(_headerRow, textFont(_model.sheng ? 12.5 : 13.5, NSFontWeightSemibold), [NSColor labelColor], NSTextAlignmentLeft,
                            NSZeroRect);
 
     _titleLabel.stringValue = _model.deviceName;
 
-    __weak typeof(self) weakSelf = self;
+    _appsBadgePill = [[ErhaiPillView alloc] initWithSize:ErhaiPillSmall style:ErhaiPillStyleAccentSubtle];
+    _appsBadgePill.text = L(@"apps.badge");
+    _appsBadgePill.hidden = YES;
+    [_headerRow addSubview:_appsBadgePill];
+
     _versionPill = [[ErhaiPillView alloc] initWithSize:ErhaiPillSmall style:ErhaiPillStylePlain];
     _versionPill.onAction = ^{ [weakSelf.delegate popoverRequestShowChangelog]; };
     _versionPill.hidden = _model.platformVersion == nil;
@@ -1226,9 +2095,19 @@ static NSTextField *addLabel(NSView *parent, NSFont *font, NSColor *color, NSTex
 }
 
 - (void)layoutHeader {
-    _titleLabel.frame = NSMakeRect(44.0, 1.0, labelWidth(_titleLabel, _titleLabel.stringValue), 18.0);
-    CGFloat pillX = NSMaxX(_titleLabel.frame) + 6.0;
-    _versionPill.frame = NSMakeRect(pillX, 2.0, MIN(_versionPill.fittedWidth, kInnerWidth - 34.0 - pillX), 16.0);
+    CGFloat moreLeft = NSMinX(_moreBtn.frame);
+    CGFloat rightEdge = moreLeft - 6.0;
+    _appsBadgePill.hidden = !_appsMode;
+    if (_appsMode) {
+        CGFloat aw = _appsBadgePill.fittedWidth;
+        _appsBadgePill.frame = NSMakeRect(rightEdge - aw, 2.0, aw, 16.0);
+        rightEdge -= aw + 6.0;
+    }
+    CGFloat maxTitleW = MAX(40.0, rightEdge - 44.0);
+    CGFloat titleW = MIN(labelWidth(_titleLabel, _titleLabel.stringValue), maxTitleW);
+    _titleLabel.frame = NSMakeRect(44.0, 1.0, titleW, 18.0);
+    CGFloat nextX = NSMaxX(_titleLabel.frame) + 6.0;
+    _versionPill.frame = NSMakeRect(nextX, 2.0, MIN(_versionPill.fittedWidth, MAX(0.0, rightEdge - nextX)), 16.0);
     _macOSField.frame = NSMakeRect(44.0, 20.0, labelWidth(_macOSField, _macOSField.stringValue), 16.0);
     _authorPill.frame = NSMakeRect(NSMaxX(_macOSField.frame) + 4.0, 20.0, _authorPill.fittedWidth, 16.0);
 }
@@ -1305,6 +2184,13 @@ static NSTextField *addLabel(NSView *parent, NSFont *font, NSColor *color, NSTex
     _cpuLoadRow = [_cpuDetail addRow:L(@"panel.cpu.kv.load")];
     _cpuSplitRow = [_cpuDetail addRow:L(@"panel.cpu.kv.split")];
     for (unsigned i = 0; i < kErhaiMaxClusters; ++i) _cpuClusterRow[i] = [_cpuDetail addRow:[self clusterName:i]];
+    if (_model.sheng) {
+        CGFloat barWidths[3] = { 16.0, 32.0, 30.0 };
+        for (unsigned i = 0; i < 3; ++i) {
+            _cpuCoreBars[i] = [[ErhaiCoreBarsView alloc] initWithFrame:NSZeroRect];
+            [_cpuDetail setAccessory:_cpuCoreBars[i] width:barWidths[i] ofRow:_cpuClusterRow[i]];
+        }
+    }
     [_cpuCard addSubview:_cpuDetail];
 
     if (_model.sheng) {
@@ -1319,6 +2205,11 @@ static NSTextField *addLabel(NSView *parent, NSFont *font, NSColor *color, NSTex
         _gpuBar.barColor = NSColor.systemPurpleColor;
         [_gpuCard addSubview:_gpuBar];
         _gpuTemp = addLabel(_gpuCard,footerFont(),NSColor.secondaryLabelColor,NSTextAlignmentLeft,NSMakeRect(kInset,52,contentW,15));
+        _cpuAppsView = [[ErhaiProcessListView alloc] initWithFrame:NSZeroRect];
+        _cpuAppsView.twoColumn = YES;
+        _cpuAppsView.footerText = L(@"apps.cpu.tip");
+        _cpuAppsView.hidden = YES;
+        [_cpuCard addSubview:_cpuAppsView];
         _gpuRows = [[ErhaiDetailList alloc] initWithFontSize:10];
         _gpuName = [_gpuRows addRow:L(@"unified.model")];
         _gpuLevel = [_gpuRows addRow:L(@"unified.level")];
@@ -1344,6 +2235,12 @@ static NSTextField *addLabel(NSView *parent, NSFont *font, NSColor *color, NSTex
     _memCompRow = [_memDetail addRow:L(@"panel.mem.kv.comp")];
     _memSwapRow = [_memDetail addRow:L(@"panel.mem.kv.swap")];
     [_memCard addSubview:_memDetail];
+    if (_model.sheng) {
+        _memAppsView = [[ErhaiProcessListView alloc] initWithFrame:NSZeroRect];
+        _memAppsView.twoColumn = NO;
+        _memAppsView.hidden = YES;
+        [_memCard addSubview:_memAppsView];
+    }
 }
 
 - (void)buildNetCard {
@@ -1394,6 +2291,9 @@ static NSTextField *addLabel(NSView *parent, NSFont *font, NSColor *color, NSTex
     [_powerCard addSubview:_thermalDot];
     _thermalLabel = addLabel(_powerCard, digitFont(11.0, NSFontWeightRegular), [NSColor secondaryLabelColor],
                              NSTextAlignmentRight, NSZeroRect);
+    _powerFlowBar = [[ErhaiPowerFlowBarView alloc] initWithFrame:NSZeroRect];
+    _powerFlowBar.hidden = YES;
+    [_powerCard addSubview:_powerFlowBar];
     _powerDetail = [[ErhaiDetailList alloc] initWithFontSize:10.5];
     _powerInputRow = [_powerDetail addRow:L(@"panel.power.kv.input")];
     _powerWattsRow = [_powerDetail addRow:L(@"panel.power.kv.power")];
@@ -1418,8 +2318,15 @@ static NSTextField *addLabel(NSView *parent, NSFont *font, NSColor *color, NSTex
     NSMutableArray *system = [NSMutableArray array];
     if (_model.kernelRelease) [system addObject:[@"XNU " stringByAppendingString:_model.kernelRelease]];
     if (_model.platformCommit) [system addObject:[_model.platformCommit substringToIndex:MIN(7u, _model.platformCommit.length)]];
+    _hwSystemVal = system.count ? [ErhaiJoin(system) stringByReplacingOccurrencesOfString:@"DEVELOPMENT" withString:@"DEV"] : @"--";
     [_hwDetail setValue:system.count ? ErhaiJoin(system) : nil ofRow:_hwSystemRow];
     [_hwCard addSubview:_hwDetail];
+    if (_model.sheng) {
+        _hwGridView = [[ErhaiHwGridView alloc] initWithFrame:NSZeroRect];
+        _hwGridView.toolTip = ErhaiJoin(system);
+        _hwGridView.hidden = YES;
+        [_hwCard addSubview:_hwGridView];
+    }
 }
 
 // A checkbox per flag, two to a row, the last across the card; returns the bottom.
@@ -1607,44 +2514,179 @@ static NSTextField *addLabel(NSView *parent, NSFont *font, NSColor *color, NSTex
     [_document scrollPoint:NSZeroPoint];
 }
 
+- (void)syncLogoInteractivity {
+    BOOL allow = _expanded && _model.sheng;
+    _logoView.interactive = allow;
+    _logoView.toolTip = allow ? L(@"apps.logo.tip") : nil;
+}
+
+- (void)exitAppsModeIfNeeded {
+    if (!_appsMode && _prevProcCpuNs.count == 0) return;
+    _appsMode = NO;
+    _logoView.active = NO;
+    _appsSamplingPending = NO;
+    [_prevProcCpuNs removeAllObjects];
+    _prevProcStamp = 0.0;
+    if (_gpuHeat && _gpuRows) {
+        [_gpuRows setKey:L(@"unified.peak") ofRow:_gpuHeat];
+    }
+    if (self.isViewLoaded) [self relayoutAnimated:NO];
+}
+
+- (void)toggleAppsMode {
+    if (!_expanded || !_model.sheng) return;
+    _appsMode = !_appsMode;
+    _logoView.active = _appsMode;
+    if (_appsMode) {
+        if (!_prevProcCpuNs) _prevProcCpuNs = [NSMutableDictionary dictionary];
+        if (!_appsSampleQueue) {
+            _appsSampleQueue = dispatch_queue_create("unias.apps.sample",
+                                                     dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL,
+                                                                                             QOS_CLASS_USER_INITIATED, 0));
+        }
+        [self sampleAppsNow];
+        // Take one quick follow-up sample so CPU% appears right away without waiting for next tick.
+        if (!_appsSamplingPending) {
+            _appsSamplingPending = YES;
+            __weak typeof(self) weakSelf = self;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                ErhaiStatusPopoverController *s = weakSelf;
+                if (!s) return;
+                s->_appsSamplingPending = NO;
+                if (s->_appsMode && s->_expanded) [s sampleAppsNow];
+            });
+        }
+    } else {
+        [_prevProcCpuNs removeAllObjects];
+        _prevProcStamp = 0.0;
+        if (_gpuHeat && _gpuRows) {
+            [_gpuRows setKey:L(@"unified.peak") ofRow:_gpuHeat];
+        }
+    }
+    if (self.isViewLoaded) [self relayoutAnimated:YES duration:0.18 crossfadeApps:YES];
+}
+
+- (void)sampleAppsNow {
+    if (!_appsMode || !_expanded || !_model.sheng) return;
+    if (_appsSamplingInFlight) return;
+    if (!_prevProcCpuNs) _prevProcCpuNs = [NSMutableDictionary dictionary];
+    if (!_appsSampleQueue) {
+        _appsSampleQueue = dispatch_queue_create("unias.apps.sample",
+                                                 dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL,
+                                                                                         QOS_CLASS_USER_INITIATED, 0));
+    }
+    _appsSamplingInFlight = YES;
+    NSMutableDictionary<NSNumber *, NSNumber *> *prevSnapshot = [_prevProcCpuNs mutableCopy];
+    CFAbsoluteTime prevStamp = _prevProcStamp;
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(_appsSampleQueue, ^{
+        NSArray<ErhaiProcItem *> *cpuItems = nil;
+        NSArray<ErhaiProcItem *> *memItems = nil;
+        double cpuMax = 1.0, memMax = 1.0;
+        CFAbsoluteTime nextStamp = prevStamp;
+        erhaiSampleTopProcesses(prevSnapshot, &nextStamp, &cpuItems, &cpuMax, &memItems, &memMax);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            ErhaiStatusPopoverController *s = weakSelf;
+            if (!s) return;
+            s->_appsSamplingInFlight = NO;
+            if (!s->_appsMode || !s->_expanded) return;
+            s->_prevProcCpuNs = prevSnapshot;
+            s->_prevProcStamp = nextStamp;
+            [s->_cpuAppsView setItems:cpuItems maxVal:cpuMax isMemory:NO];
+            [s->_memAppsView setItems:memItems maxVal:memMax isMemory:YES];
+        });
+    });
+}
+
 - (void)setExpanded:(BOOL)expanded {
     if (_expanded == expanded) return;
     _expanded = expanded;
-    if (self.isViewLoaded) [self relayout];
+    if (!expanded) {
+        _appsMode = NO;
+        _logoView.active = NO;
+        _appsSamplingPending = NO;
+        [_prevProcCpuNs removeAllObjects];
+        _prevProcStamp = 0.0;
+        if (_gpuHeat && _gpuRows) {
+            [_gpuRows setKey:L(@"unified.peak") ofRow:_gpuHeat];
+        }
+    }
+    [self syncLogoInteractivity];
+    if (!self.isViewLoaded) return;
+    if (expanded && self.prepareExpandedDetails) {
+        _preparingExpansion = YES;
+        self.prepareExpandedDetails();
+        _preparingExpansion = NO;
+    }
+    [self relayoutAnimated:YES duration:0.14 crossfadeApps:NO];
 }
 
 - (void)fitHeight:(CGFloat)height resetScroll:(BOOL)reset {
     _heightLimit = floor(height);
     (void)self.view;
-    [self relayout];
+    [self relayoutAnimated:NO];
     if (reset) [_document scrollPoint:NSZeroPoint];
 }
 
-// Stacks the visible cards, each laid out by its own method, and sizes the popover to them.
 - (void)relayout {
+    [self relayoutAnimated:NO];
+}
+
+- (void)relayoutAnimated:(BOOL)animated {
+    [self relayoutAnimated:animated duration:0.22 crossfadeApps:NO];
+}
+
+// Stacks the visible cards, each laid out by its own method, and sizes the popover to them.
+- (void)relayoutAnimated:(BOOL)animated duration:(NSTimeInterval)duration crossfadeApps:(BOOL)crossfadeApps {
+    NSPopover *popover = self.owningPopover;
+    BOOL fade = animated && popover.shown && _expanded &&
+        !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+    BOOL animates = popover.animates;
+    if (popover.shown) popover.animates = NO;
+    // Resolve geometry once. Animating the popover and its document independently
+    // moves the top edge twice on screens with a limited visible height.
+    [NSAnimationContext beginGrouping];
+    NSAnimationContext.currentContext.duration = 0;
+    NSAnimationContext.currentContext.allowsImplicitAnimation = NO;
     [self layoutHeader];
     CGFloat bodyH = _customizeMode ? [self layoutCustomize] : [self layoutDashboard];
     _dashboardGroup.hidden = _customizeMode;
     _customizeGroup.hidden = !_customizeMode;
-    (_customizeMode ? _customizeGroup : _dashboardGroup).frame = NSMakeRect(kPadX, 0, kInnerWidth, bodyH);
-    NSSize size = NSMakeSize(kPopoverWidth, kContentTop + bodyH + kPadX);
+    (_customizeMode ? _customizeGroup : _dashboardGroup).frame = NSMakeRect(kPadX,0,kInnerWidth,bodyH);
+    NSSize size = NSMakeSize(kPopoverWidth, kContentTop + bodyH + 8.0);
     if (_heightLimit > kContentTop) size.height = MIN(size.height, _heightLimit);
-    CGFloat visible = size.height - kContentTop;
-    _scroll.frame = NSMakeRect(0,kContentTop,kPopoverWidth,visible);
-    _scroll.hasVerticalScroller = bodyH + kPadX > visible;
-    _scroll.scrollerStyle = NSScrollerStyleOverlay;
-    [_document setFrameSize:NSMakeSize(kPopoverWidth,bodyH+kPadX)];
-    NSClipView *clip = _scroll.contentView;
-    [clip scrollToPoint:[clip constrainBoundsRect:clip.bounds].origin];
-    [_scroll reflectScrolledClipView:clip];
-    // NSPopover resizes its window and content view itself; resizing the content view first leaves it believing the
-    // size already matches, so expanding would clip the top.
-    self.preferredContentSize = size;
-    if (self.owningPopover) {
-        self.owningPopover.contentSize = size;
+    if (!NSEqualSizes(self.preferredContentSize,size)) self.preferredContentSize = size;
+    if (popover) {
+        if (!NSEqualSizes(popover.contentSize,size)) popover.contentSize = size;
     } else {
         [_effectView setFrameSize:size];
     }
+    _scroll.frame = NSMakeRect(0,kContentTop,kPopoverWidth,size.height-kContentTop);
+    [_document setFrameSize:NSMakeSize(kPopoverWidth,bodyH+8.0)];
+    NSClipView *clip = _scroll.contentView;
+    NSRect visible = clip.bounds;
+    if (animated && !crossfadeApps) visible.origin = NSZeroPoint;
+    [clip scrollToPoint:[clip constrainBoundsRect:visible].origin];
+    [_scroll reflectScrolledClipView:clip];
+    [NSAnimationContext endGrouping];
+    if (popover.animates != animates) popover.animates = animates;
+    if (!fade) return;
+    NSMutableArray<NSView *> *incoming = [NSMutableArray array];
+    if (_appsMode && _cpuAppsView && _memAppsView) {
+        [incoming addObjectsFromArray:@[_cpuAppsView,_memAppsView]];
+    } else {
+        [incoming addObjectsFromArray:@[_cpuDetail,_memDetail]];
+    }
+    if (!crossfadeApps) {
+        [incoming addObjectsFromArray:@[_netDetail,_powerDetail,_hwCard]];
+        if (_gpuRows) [incoming addObject:_gpuRows];
+    }
+    for (NSView *view in incoming) view.alphaValue = 0.35;
+    [NSAnimationContext runAnimationGroup:^(NSAnimationContext *ctx) {
+        ctx.duration = duration;
+        ctx.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+        for (NSView *view in incoming) view.animator.alphaValue = 1.0;
+    } completionHandler:nil];
 }
 
 - (CGFloat)layoutCustomize {
@@ -1701,9 +2743,29 @@ static NSTextField *addLabel(NSView *parent, NSFont *font, NSColor *color, NSTex
 - (CGFloat)layoutComputeRow {
     CGFloat h;
     if (_model.sheng) {
-        CGFloat top=[self heightWithDetail:_cpuDetail base:54 width:kInnerWidth];
-        CGFloat low=MAX([self heightWithDetail:_gpuRows base:kTileHeight width:kTileWidth],
-                        [self heightWithDetail:_memDetail base:kTileHeight width:kTileWidth]);
+        BOOL showApps = _expanded && _appsMode;
+        CGFloat top;
+        if (showApps) {
+            _cpuDetail.hidden = YES;
+            _cpuAppsView.hidden = NO;
+            _cpuAppsView.frame = NSMakeRect(0, 50.0, kInnerWidth, 62.0);
+            top = 50.0 + 62.0 + kListBottom;
+        } else {
+            _cpuAppsView.hidden = YES;
+            top = [self heightWithDetail:_cpuDetail base:52 width:kInnerWidth];
+        }
+        CGFloat gpuH = [self heightWithDetail:_gpuRows base:kTileHeight width:kTileWidth];
+        CGFloat memH;
+        if (showApps) {
+            _memDetail.hidden = YES;
+            _memAppsView.hidden = NO;
+            _memAppsView.frame = NSMakeRect(0, kTileHeight - 2.0, kTileWidth, 64.0);
+            memH = kTileHeight - 2.0 + 64.0 + kListBottom;
+        } else {
+            _memAppsView.hidden = YES;
+            memH = [self heightWithDetail:_memDetail base:kTileHeight width:kTileWidth];
+        }
+        CGFloat low = MAX(gpuH, memH);
         _cpuCard.frame=NSMakeRect(0,0,kInnerWidth,top);
         _gpuCard.frame=NSMakeRect(0,top+kGap,kTileWidth,low);
         _memCard.frame=NSMakeRect(kTileWidth+kGap,top+kGap,kTileWidth,low);
@@ -1745,10 +2807,25 @@ static NSTextField *addLabel(NSView *parent, NSFont *font, NSColor *color, NSTex
     _thermalLabel.frame = NSMakeRect(right - thW, rowY, thW, 16.0);
     _thermalDot.frame = NSMakeRect(NSMinX(_thermalLabel.frame) - 9.0, rowY + 4.5, 6.5, 6.5);
     _powerTimeLabel.frame = NSMakeRect(kInset, rowY, NSMinX(_thermalDot.frame) - 4.0 - kInset, 16.0);
-    return [self heightWithDetail:_powerDetail base:rowY + 27.0 width:kInnerWidth];
+    CGFloat detailBase = rowY + 22.0;
+    BOOL showFlow = _expanded && _powerFlowVisible;
+    _powerFlowBar.hidden = !showFlow;
+    if (showFlow) {
+        _powerFlowBar.frame = NSMakeRect(0, rowY + 19.0, kInnerWidth, 57.0);
+        detailBase += 57.0;
+    }
+    return [self heightWithDetail:_powerDetail base:detailBase width:kInnerWidth];
 }
 
 - (CGFloat)layoutHardwareCard {
+    if (_model.sheng && _hwGridView) {
+        _hwDetail.hidden = YES;
+        _hwGridView.hidden = !_expanded;
+        if (!_expanded) return 0.0;
+        CGFloat gridH = 42.0; // 2 rows * 19pt + 4pt gap
+        _hwGridView.frame = NSMakeRect(0, 26.0, kInnerWidth, gridH);
+        return 26.0 + gridH + 6.0; // 74pt total compact card
+    }
     CGFloat h = [self heightWithDetail:_hwDetail base:kHardwareHeader width:kInnerWidth];
     return h > kHardwareHeader ? h : 0.0;
 }
@@ -1978,7 +3055,7 @@ static NSBitmapImageRep *bitmap(NSSize size, CGFloat scale) {
     reshape |= [self refreshNetwork:net details:details rx:rxHistory tx:txHistory count:netCount];
     reshape |= [self refreshPower:power details:details thermalState:thermalState];
     reshape |= [self refreshHardware:details];
-    if (reshape) [self relayout];
+    if (reshape && !_preparingExpansion) [self relayout];
 }
 
 // Each refresh returns whether a row appeared or went, so the cards must be stacked again.
@@ -2017,6 +3094,13 @@ static NSBitmapImageRep *bitmap(NSSize size, CGFloat scale) {
         reshape |= [_gpuRows setValue:details.gpuBusyValid && details.gpuLevel>=0 ? [NSString stringWithFormat:@"L%d",details.gpuLevel] : @"—" ofRow:_gpuLevel];
         reshape |= [_gpuRows setValue:details.boValid ? [NSString stringWithFormat:@"%d MiB",details.boLive] : nil ofRow:_gpuLoad];
         reshape |= [_gpuRows setValue:details.boValid ? [NSString stringWithFormat:@"%d MiB",details.boPeak] : nil ofRow:_gpuHeat];
+        if (_appsMode) {
+            [_gpuRows setKey:L(@"apps.gpu.none") ofRow:_gpuHeat];
+            reshape |= [_gpuRows setValue:@"" ofRow:_gpuHeat];
+        } else {
+            [_gpuRows setKey:L(@"unified.peak") ofRow:_gpuHeat];
+        }
+        if (_appsMode) [self sampleAppsNow];
     }
     BOOL haveFreq = _available & ErhaiAvailableClusterFreq;
     for (unsigned i = 0; i < kErhaiMaxClusters; ++i) {
@@ -2029,20 +3113,50 @@ static NSBitmapImageRep *bitmap(NSSize size, CGFloat scale) {
         }
         if (c.freqValid && details.cpuTempValid && c.temp != 0)
             value = [NSString stringWithFormat:@"%@ GHz · %@", ErhaiGHz(c.mhz), ErhaiTemp(c.temp)];
+        NSAttributedString *attr = nil;
         if (_model.sheng && i<3 && i<details.clusterCount) {
             unsigned first[]={7,3,0},end[]={8,7,3};
             NSArray *labels=@[L(@"live.large"),L(@"live.medium"),L(@"live.small")];
             NSArray *chips=@[@"X3",@"A715/710",@"A510"];
             [_cpuDetail setKey:[NSString stringWithFormat:@"%@  %@",labels[i],chips[i]] ofRow:_cpuClusterRow[i]];
+            [_cpuDetail setKeyColor:clusterColor(i) ofRow:_cpuClusterRow[i]];
             NSMutableArray *load=[NSMutableArray array];
+            double coreVals[4]={-1,-1,-1,-1};
+            unsigned cnt=0;
+            NSFont *vf = digitFont(i == 1 ? 9.0 : 10.0, NSFontWeightMedium);
+            NSMutableAttributedString *ma = [[NSMutableAttributedString alloc] init];
             for (unsigned j=first[i]; j<end[i]; ++j) {
                 double busy=cpu.valid && cpu.logicalCount==8 ? cpu.corePercent[j] : NAN;
                 if (!isfinite(busy) && details.coreSnapshotValid) busy=details.coreSnapshot[j];
-                [load addObject:isfinite(busy) ? ErhaiPercent(busy) : @"—"];
+                coreVals[cnt++] = isfinite(busy) ? busy : -1.0;
+                NSString *tok = isfinite(busy) ? ErhaiPercent(busy) : @"—";
+                [load addObject:tok];
+                if (ma.length > 0) {
+                    [ma appendAttributedString:[[NSAttributedString alloc] initWithString:@" " attributes:@{ NSFontAttributeName: vf, NSForegroundColorAttributeName: [NSColor tertiaryLabelColor] }]];
+                }
+                [ma appendAttributedString:[[NSAttributedString alloc] initWithString:tok attributes:@{ NSFontAttributeName: vf, NSForegroundColorAttributeName: coreLoadColor(busy) }]];
             }
-            value=[NSString stringWithFormat:@"%@    %@",[load componentsJoinedByString:@"  "],value ?: @"—"];
+            [_cpuCoreBars[i] setValues:coreVals count:cnt];
+            NSString *tail = value ?: @"—";
+            NSColor *tailColor = [NSColor secondaryLabelColor];
+            if (c.freqValid && details.cpuTempValid && c.temp >= 85) tailColor = [NSColor systemRedColor];
+            else if (c.freqValid && details.cpuTempValid && c.temp >= 70) tailColor = [NSColor systemOrangeColor];
+            [ma appendAttributedString:[[NSAttributedString alloc] initWithString:@"  " attributes:@{ NSFontAttributeName: vf, NSForegroundColorAttributeName: [NSColor tertiaryLabelColor] }]];
+            [ma appendAttributedString:[[NSAttributedString alloc] initWithString:tail attributes:@{ NSFontAttributeName: vf, NSForegroundColorAttributeName: tailColor }]];
+            value=[NSString stringWithFormat:@"%@    %@",[load componentsJoinedByString:@"  "],tail];
+            _cpuClusterRow[i].toolTip = value;
+            CGFloat room = NSWidth(_cpuClusterRow[i].frame) - 5;
+            if (room > 0 && ma.size.width > room) {
+                CGFloat scale = MAX(0.85,room/ma.size.width);
+                [ma addAttribute:NSFontAttributeName value:digitFont(floor(vf.pointSize*scale*2)/2,NSFontWeightMedium)
+                           range:NSMakeRange(0,ma.length)];
+                if (ma.size.width > room) [ma deleteCharactersInRange:NSMakeRange(0,ma.length-tail.length)];
+            }
+            value = ma.string;
+            attr = ma;
         }
         reshape |= [_cpuDetail setValue:value ofRow:_cpuClusterRow[i]];
+        if (attr) [_cpuDetail setAttributedValue:attr ofRow:_cpuClusterRow[i]];
     }
     return reshape;
 }
@@ -2099,8 +3213,9 @@ static NSBitmapImageRep *bitmap(NSSize size, CGFloat scale) {
     _netSymbolView.contentTintColor = net.activeLink ? [NSColor controlAccentColor] : [NSColor tertiaryLabelColor];
     NSColor *purple = NSColor.systemPurpleColor;
     if (net.proxyEnabled) {
-        kind = ErhaiJoin(@[kind,L(@"nu.proxyMark")]);
+        kind = ErhaiJoin(@[kind,net.proxyTun[0] ? @"TUN" : L(@"nu.proxyMark")]);
         _netSymbolView.contentTintColor = purple;
+
     }
     _netTitleLabel.textColor = net.proxyEnabled ? purple : NSColor.labelColor;
     _netUpArrow.textColor = net.proxyEnabled ? purple : NSColor.systemGreenColor;
@@ -2114,7 +3229,9 @@ static NSBitmapImageRep *bitmap(NSSize size, CGFloat scale) {
 
     NSString *iface = details.address[0] ? ErhaiJoin(@[@(details.addressInterface), @(details.address)]) : @"--";
     BOOL reshape = [_netDetail setValue:iface ofRow:_netIfaceRow];
+    [_netDetail setKey:L(net.proxyTun[0] ? @"nu.tunMode" : @"nu.proxy") ofRow:_proxyRow];
     reshape |= [_netDetail setValue:details.proxy[0] ? @(details.proxy) : nil ofRow:_proxyRow];
+    [_netDetail setValueColor:net.proxyEnabled ? purple : nil ofRow:_proxyRow];
     reshape |= [_netDetail setValue:[NSString stringWithFormat:L(@"panel.net.packets.val"), ErhaiCount(net.totalRxPackets),
                                      ErhaiCount(net.totalTxPackets), ErhaiCount(net.totalErrors)]
                               ofRow:_netPacketsRow];
@@ -2159,6 +3276,8 @@ static NSBitmapImageRep *bitmap(NSSize size, CGFloat scale) {
     if (residual) system=power.inputW-power.batteryW;
     NSString *flow=system>0 && power.valid && !power.waitingLoad ? ErhaiJoin(@[ErhaiWattsPrecise(system,NO), L(residual ? @"unified.loss" : power.estimatedLoad ? @"live.estimate" : @"live.power")]) : nil;
     reshape |= [_powerDetail setValue:flow ofRow:_flowRow];
+    [_powerDetail setKeyColor:flow ? systemPowerColor() : nil ofRow:_flowRow];
+    [_powerDetail setValueColor:flow ? systemPowerColor() : nil ofRow:_flowRow];
     if (!power.valid) {
         setText(_powerStateLabel, L(@"panel.power.unavailable"));
         _powerBadgePill.hidden = YES;
@@ -2167,12 +3286,13 @@ static NSBitmapImageRep *bitmap(NSSize size, CGFloat scale) {
         reshape |= [_powerDetail setValue:nil ofRow:_powerInputRow];
         reshape |= [_powerDetail setValue:nil ofRow:_powerWattsRow];
         reshape |= [_powerDetail setValue:nil ofRow:_powerBatteryRow];
+        if (_powerFlowVisible) { _powerFlowVisible = NO; reshape = YES; }
         if (relayoutCard && !reshape && !_powerCard.hidden) [self layoutPowerCard];
         return reshape;
     }
 
     NSString *symbol = @"battery.100percent";
-    NSColor *color = [NSColor systemGreenColor];
+    NSColor *color = batteryChargeColor(NO);
     if (!power.batteryInstalled || (power.online && !power.charging)) {
         symbol = @"powerplug";
     } else if (power.charging) {
@@ -2222,9 +3342,17 @@ static NSBitmapImageRep *bitmap(NSSize size, CGFloat scale) {
     _powerBadgePill.text = badge;
 
     NSString *time;
-    if (power.charging) time = ErhaiTimeLeft(power.timeToFullMin, YES) ?: L(@"panel.power.chargingSub");
-    else if (power.online) time = L(@"panel.power.externalSub");
-    else time = ErhaiTimeLeft(power.timeToEmptyMin, NO) ?: L(@"panel.power.batterySub");
+    if (power.charging) {
+        NSString *left = ErhaiTimeLeft(power.timeToFullMin, YES);
+        if (left && power.timeToFullEstimated) left = [left stringByAppendingString:L(@"power.estSuffix")];
+        time = left ?: L(@"panel.power.chargingSub");
+    } else if (power.online) {
+        time = L(@"panel.power.externalSub");
+    } else {
+        NSString *left = ErhaiTimeLeft(power.timeToEmptyMin, NO);
+        if (left && power.timeToEmptyEstimated) left = [left stringByAppendingString:L(@"power.estSuffix")];
+        time = left ?: L(@"panel.power.batterySub");
+    }
     if (!power.online && power.estimatedLoad)
         time = [NSString stringWithFormat:L(@"nu.age"),power.sampleAge];
     setText(_powerTimeLabel, time);
@@ -2236,13 +3364,50 @@ static NSBitmapImageRep *bitmap(NSSize size, CGFloat scale) {
     reshape |= [_powerDetail setValue:input ofRow:_powerInputRow];
 
     NSMutableArray<NSString *> *watts = [NSMutableArray array];
+    NSColor *wattsColor = nil;
     if (power.batteryInstalled && power.batteryWattsKnown && !power.waitingLoad) {
         NSString *direction = L(power.batteryW>0 ? @"unified.in" : power.batteryW<0 ? @"unified.out" : @"live.battery");
         [watts addObject:[NSString stringWithFormat:@"%@ %.2f W",direction,fabs(power.batteryW)]];
+        if (power.batteryW > 0) wattsColor = batteryChargeColor(power.fastCharging);
+        else if (power.batteryW < 0) wattsColor = batteryDischargeColor();
     }
     if (power.online && power.voltageMv && power.batteryWattsKnown)
         [watts addObject:[NSString stringWithFormat:@"%@ · %d mA", ErhaiVolts(power.voltageMv), power.amperageMa]];
     reshape |= [_powerDetail setValue:watts.count ? ErhaiJoin(watts) : nil ofRow:_powerWattsRow];
+    [_powerDetail setKeyColor:wattsColor ofRow:_powerWattsRow];
+    [_powerDetail setValueColor:wattsColor ofRow:_powerWattsRow];
+
+    BOOL showFlow = NO;
+    if (power.online && power.charging && power.inputKnown && power.batteryWattsKnown && power.inputW > 0.05 && power.batteryW >= 0.0) {
+        double totalW = MAX(power.inputW, power.batteryW);
+        double chgW = power.batteryW;
+        double sysW = MAX(0.0, totalW - chgW);
+        double chgFrac = chgW / totalW;
+        double sysFrac = sysW / totalW;
+        NSColor *chgCol = batteryChargeColor(power.fastCharging);
+        NSColor *sysCol = systemPowerColor();
+        [_powerFlowBar setTitle:[NSString stringWithFormat:@"%@ %.2f W", L(@"panel.power.kv.input"), totalW]
+                       segments:@[@(chgFrac), @(sysFrac)]
+                         colors:@[chgCol, sysCol]
+                         legend:@[L(@"unified.in"),L(@"nu.systemEstimate")]
+                       readings:@[
+                           [NSString stringWithFormat:@"%.2f W  ·  %d%%",chgW,(int)llround(chgFrac*100)],
+                           [NSString stringWithFormat:@"%.2f W  ·  %d%%",sysW,100-(int)llround(chgFrac*100)]
+                       ]];
+        showFlow = YES;
+    } else if (!power.online && power.batteryInstalled && power.loadW > 0.05 && !power.waitingLoad) {
+        NSColor *disCol = batteryDischargeColor();
+        [_powerFlowBar setTitle:L(@"unified.out")
+                       segments:@[@1.0]
+                         colors:@[disCol]
+                         legend:@[L(@"live.power")]
+                       readings:@[[NSString stringWithFormat:@"%.2f W",power.loadW]]];
+        showFlow = YES;
+    }
+    if (showFlow != _powerFlowVisible) {
+        _powerFlowVisible = showFlow;
+        reshape = YES;
+    }
 
     NSMutableArray<NSString *> *health = [NSMutableArray array];
     if (power.healthValid) [health addObject:[NSString stringWithFormat:L(@"panel.power.val.health"),
@@ -2273,11 +3438,12 @@ static NSBitmapImageRep *bitmap(NSSize size, CGFloat scale) {
     }
     BOOL reshape = [_hwDetail setValue:_model.sheng && _store.prefs.flags[ErhaiFlagPanelCompute] ? nil : gpu ofRow:_hwGpuRow];
 
-    NSMutableArray<NSString *> *display = [NSMutableArray array];
+    NSMutableArray<NSString *> *displayShort = [NSMutableArray array];
     if (details.displayValid) {
-        [display addObject:ErhaiResolution(details.displayWidthPx, details.displayHeightPx)];
-        if (details.displayRefreshHz >= 1.0) [display addObject:ErhaiHz(details.displayRefreshHz)];
+        [displayShort addObject:ErhaiResolution(details.displayWidthPx, details.displayHeightPx)];
+        if (details.displayRefreshHz >= 1.0) [displayShort addObject:ErhaiHz(details.displayRefreshHz)];
     }
+    NSMutableArray<NSString *> *display = [displayShort mutableCopy];
     if (details.brightnessValid) [display addObject:[NSString stringWithFormat:L(@"panel.hw.val.brightness"),
                                                      ErhaiPercent(details.brightnessPct)]];
     reshape |= [_hwDetail setValue:display.count ? ErhaiJoin(display) : @"--" ofRow:_hwDisplayRow];
@@ -2285,8 +3451,21 @@ static NSBitmapImageRep *bitmap(NSSize size, CGFloat scale) {
                                                                      ErhaiGiB(details.storageTotalBytes), @"GB")
                                                         : @"--"
                              ofRow:_hwStorageRow];
-    reshape |= [_hwDetail setValue:details.uptimeSeconds ? ErhaiDuration(details.uptimeSeconds) : @"--"
-                             ofRow:_hwUptimeRow];
+    NSString *dispStr = displayShort.count ? ErhaiJoin(displayShort) : @"--";
+    NSString *storStr = details.storageValid ? ErhaiRatio(ErhaiGiB(details.storageUsedBytes),
+                                                          ErhaiGiB(details.storageTotalBytes), @"GB")
+                                             : @"--";
+    NSString *upStr = details.uptimeSeconds ? ErhaiDuration(details.uptimeSeconds) : @"--";
+    reshape |= [_hwDetail setValue:upStr ofRow:_hwUptimeRow];
+    if (_hwGridView) {
+        _hwDisplayVal = dispStr;
+        _hwStorageVal = storStr;
+        _hwUptimeVal = upStr;
+        [_hwGridView setDisplayKey:L(@"panel.hw.kv.display") val:_hwDisplayVal
+                        storageKey:L(@"panel.hw.kv.storage") val:_hwStorageVal
+                         uptimeKey:L(@"panel.hw.kv.uptime") val:_hwUptimeVal
+                            sysKey:L(@"panel.hw.kv.system") val:_hwSystemVal];
+    }
     return reshape;
 }
 

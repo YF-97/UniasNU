@@ -51,6 +51,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, assign, getter=isCustomizeMode) BOOL customizeMode;
 // Whether all parameters show now; the preference only sets it at launch.
 - (void)fitHeight:(CGFloat)height resetScroll:(BOOL)reset;
+@property (nonatomic, copy, nullable) void (^prepareExpandedDetails)(void);
 @property (nonatomic, assign) BOOL expanded;
 @property (nonatomic, assign) BOOL launchAtLogin;
 
@@ -58,6 +59,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 // After the store changed.
 - (void)prefsChanged;
+- (void)exitAppsModeIfNeeded;
 - (void)recordPower:(ErhaiPowerSample)power at:(double)seconds;
 - (void)resetPowerHistory;
 

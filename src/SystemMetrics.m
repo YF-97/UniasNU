@@ -146,8 +146,13 @@ static BOOL readLimit(ErhaiSource *source, double *value, NSUInteger index) {
     BOOL _sheng;
     NuGauge _gauge;
     NSDictionary *_proxyConfig;
+    char _proxyTun[16];
     NSString *_proxyText;
     double _proxyRead;
+    double _emaChargeMin;
+    double _emaDischargeMin;
+    BOOL _lastPowerOnline;
+    BOOL _lastPowerCharging;
     ErhaiService *_battery;
 }
 
@@ -475,11 +480,15 @@ static BOOL readLimit(ErhaiSource *source, double *value, NSUInteger index) {
     _prevNetNs = nowNs;
     _haveNetSample = YES;
     NSDictionary *config = CFBridgingRelease(SCDynamicStoreCopyProxies(NULL));
-    if (![_proxyConfig isEqual:config]) {
+    char tunIf[16] = {0};
+    detectActiveTunInterface(tunIf, sizeof(tunIf));
+    if (![_proxyConfig isEqual:config] || strcmp(_proxyTun, tunIf) != 0) {
         _proxyConfig = config;
+        snprintf(_proxyTun, sizeof(_proxyTun), "%s", tunIf);
         _proxyText = nil;
     }
-    out.proxyEnabled = proxyEnabled(config);
+    snprintf(out.proxyTun, sizeof(out.proxyTun), "%s", tunIf);
+    out.proxyEnabled = proxyOrTunnelEnabled(config,tunIf);
     _lastNetSample = out;
     return out;
 }
@@ -585,7 +594,7 @@ static BOOL readLimit(ErhaiSource *source, double *value, NSUInteger index) {
         double now = NSProcessInfo.processInfo.systemUptime;
         if (!_proxyText || now-_proxyRead >= 5) {
             _proxyRead = now;
-            _proxyText = proxySummary(_proxyConfig);
+            _proxyText = proxySummaryWithTun(_proxyConfig, _proxyTun);
         }
         [_proxyText getCString:out.proxy maxLength:sizeof(out.proxy) encoding:NSUTF8StringEncoding];
     }
@@ -750,6 +759,46 @@ static BOOL readLimit(ErhaiSource *source, double *value, NSUInteger index) {
             out.waitingLoad = YES;
             out.loadW = 0;
         } else out.estimatedLoad = load <= 0;
+    }
+    // Fallback ETA estimation with EMA smoothing when the driver omits AvgTimeToFull / TimeRemaining.
+    if (full && out.batteryInstalled && out.percentValid) {
+        if (out.online != _lastPowerOnline || out.charging != _lastPowerCharging) {
+            _emaChargeMin = 0.0;
+            _emaDischargeMin = 0.0;
+            _lastPowerOnline = out.online;
+            _lastPowerCharging = out.charging;
+        }
+        double capMah = out.fullMah > 0 ? (double)out.fullMah : (double)out.designMah;
+        if (out.online && out.charging && out.timeToFullMin == 0 && out.percent < 100 && capMah > 0.0) {
+            double rateMa = out.amperageMa > 0 ? (double)out.amperageMa
+                : (out.batteryWattsKnown && out.batteryW > 0.0 && out.voltageMv > 0
+                   ? out.batteryW * 1e6 / (double)out.voltageMv : 0.0);
+            if (rateMa >= 150.0) {
+                double remPct = (double)(100 - out.percent);
+                double remMah = capMah * (remPct / 100.0);
+                // Simple CV tail taper factor for the >80% charging region.
+                double cvFactor = out.percent >= 80 ? 1.0 + 0.35 * ((double)(out.percent - 80) / 20.0) : 1.08;
+                double rawMin = (remMah / rateMa) * 60.0 * cvFactor;
+                if (rawMin >= 1.0 && rawMin <= 1800.0) {
+                    _emaChargeMin = _emaChargeMin > 0.0 ? (_emaChargeMin * 0.72 + rawMin * 0.28) : rawMin;
+                    out.timeToFullMin = (unsigned)llround(_emaChargeMin);
+                    out.timeToFullEstimated = YES;
+                }
+            }
+        } else if (!out.online && !out.waitingLoad && out.timeToEmptyMin == 0 && out.percent > 0 && capMah > 0.0) {
+            double drainMa = out.amperageMa < 0 ? (double)(-out.amperageMa)
+                : (out.batteryWattsKnown && out.batteryW < 0.0 && out.voltageMv > 0
+                   ? (-out.batteryW) * 1e6 / (double)out.voltageMv : 0.0);
+            if (drainMa >= 100.0) {
+                double remMah = capMah * ((double)out.percent / 100.0);
+                double rawMin = (remMah / drainMa) * 60.0;
+                if (rawMin >= 1.0 && rawMin <= 4800.0) {
+                    _emaDischargeMin = _emaDischargeMin > 0.0 ? (_emaDischargeMin * 0.72 + rawMin * 0.28) : rawMin;
+                    out.timeToEmptyMin = (unsigned)llround(_emaDischargeMin);
+                    out.timeToEmptyEstimated = YES;
+                }
+            }
+        }
     }
     NSString *marker = _profile.fastChargeMarker;
     out.fastCharging = out.online && out.batteryInstalled &&
