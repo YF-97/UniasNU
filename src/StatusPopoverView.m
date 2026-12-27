@@ -1084,7 +1084,7 @@ static void appendSmoothCurve(CGContextRef ctx, const CGPoint pts[kErhaiSparklin
         [_title drawAtPoint:NSMakePoint(x, 0.0) withAttributes:titleAttrs];
     }
 
-    CGFloat barY = 13.0, barH = 6.0;
+    CGFloat barY = _title.length ? 13.0 : 0.0, barH = 6.0;
     NSRect barRect = NSMakeRect(x, barY, w, barH);
     NSBezierPath *capsule = [NSBezierPath bezierPathWithRoundedRect:barRect xRadius:3.0 yRadius:3.0];
     [trackColor() setFill];
@@ -2797,22 +2797,23 @@ static NSTextField *addLabel(NSView *parent, NSFont *font, NSColor *color, NSTex
 // The battery's bar and time row, or for a Mac without a battery only the thermal row.
 - (CGFloat)layoutPowerCard {
     CGFloat right = kInnerWidth - kInset;
-    _powerBarView.hidden = _powerTimeLabel.hidden = !_batteryInstalled;
+    BOOL showFlow = _expanded && _powerFlowVisible;
+    _powerTimeLabel.hidden = !_batteryInstalled;
+    _powerBarView.hidden = !_batteryInstalled || showFlow;
     CGFloat badgeW = MIN(_powerBadgePill.fittedWidth, kInnerWidth / 2.0 - kInset);
     _powerBadgePill.frame = NSMakeRect(right - badgeW, 11.0, badgeW, 16.0);
     _powerStateLabel.frame = NSMakeRect(34.0, 10.0, NSMinX(_powerBadgePill.frame) - 4.0 - 34.0, 18.0);
-    CGFloat rowY = _batteryInstalled ? 53.0 : 36.0;
+    CGFloat rowY = _powerBarView.hidden ? 36.0 : 53.0;
     _thermalLabel.stringValue = [self thermalSummary];
     CGFloat thW = MIN(labelWidth(_thermalLabel, _thermalLabel.stringValue), kInnerWidth / 2.0);
     _thermalLabel.frame = NSMakeRect(right - thW, rowY, thW, 16.0);
     _thermalDot.frame = NSMakeRect(NSMinX(_thermalLabel.frame) - 9.0, rowY + 4.5, 6.5, 6.5);
     _powerTimeLabel.frame = NSMakeRect(kInset, rowY, NSMinX(_thermalDot.frame) - 4.0 - kInset, 16.0);
     CGFloat detailBase = rowY + 22.0;
-    BOOL showFlow = _expanded && _powerFlowVisible;
     _powerFlowBar.hidden = !showFlow;
     if (showFlow) {
-        _powerFlowBar.frame = NSMakeRect(0, rowY + 19.0, kInnerWidth, 57.0);
-        detailBase += 57.0;
+        _powerFlowBar.frame = NSMakeRect(0, rowY + 22.0, kInnerWidth, 46.0);
+        detailBase += 46.0;
     }
     return [self heightWithDetail:_powerDetail base:detailBase width:kInnerWidth];
 }
@@ -3271,11 +3272,15 @@ static NSBitmapImageRep *bitmap(NSSize size, CGFloat scale) {
     NSString *stats=isfinite(win.mean) ? [NSString stringWithFormat:@"%@ %@ · %@ %@",L(@"live.mean"),ErhaiWattsPrecise(win.mean,NO),L(@"live.peak"),ErhaiWattsPrecise(win.peak,NO)] : nil;
     [_powerDetail setKey:L(power.online ? @"unified.inputMinute" : @"unified.minute") ofRow:_meanRow];
     reshape |= [_powerDetail setValue:stats ofRow:_meanRow];
+    BOOL split = power.valid && power.batteryInstalled && power.online && power.charging &&
+        power.inputKnown && power.batteryWattsKnown && !power.waitingLoad &&
+        power.inputW > 0.05 && power.batteryW >= 0 && power.batteryW <= power.inputW;
+    BOOL onBattery = power.batteryInstalled && !power.online;
     double system = power.loadW;
     BOOL residual = power.online && system<=0 && power.inputKnown && power.batteryWattsKnown;
     if (residual) system=power.inputW-power.batteryW;
     NSString *flow=system>0 && power.valid && !power.waitingLoad ? ErhaiJoin(@[ErhaiWattsPrecise(system,NO), L(residual ? @"unified.loss" : power.estimatedLoad ? @"live.estimate" : @"live.power")]) : nil;
-    reshape |= [_powerDetail setValue:flow ofRow:_flowRow];
+    reshape |= [_powerDetail setValue:(onBattery || split ? nil : flow) ofRow:_flowRow];
     [_powerDetail setKeyColor:flow ? systemPowerColor() : nil ofRow:_flowRow];
     [_powerDetail setValueColor:flow ? systemPowerColor() : nil ofRow:_flowRow];
     if (!power.valid) {
@@ -3311,7 +3316,7 @@ static NSBitmapImageRep *bitmap(NSSize size, CGFloat scale) {
     }
     setSymbol(_powerSymbolView, symbol, 13.0);
     _powerSymbolView.contentTintColor = color;
-    _powerBarView.barColor = color;
+    _powerBarView.barColor = onBattery ? systemPowerColor() : color;
     [_powerBarView setPrimary:power.percent / 100.0 secondary:0.0];
 
     NSString *stateText;
@@ -3345,13 +3350,13 @@ static NSBitmapImageRep *bitmap(NSSize size, CGFloat scale) {
     if (power.charging) {
         NSString *left = ErhaiTimeLeft(power.timeToFullMin, YES);
         if (left && power.timeToFullEstimated) left = [left stringByAppendingString:L(@"power.estSuffix")];
-        time = left ?: L(@"panel.power.chargingSub");
+        time = left ?: @"";
     } else if (power.online) {
         time = L(@"panel.power.externalSub");
     } else {
         NSString *left = ErhaiTimeLeft(power.timeToEmptyMin, NO);
         if (left && power.timeToEmptyEstimated) left = [left stringByAppendingString:L(@"power.estSuffix")];
-        time = left ?: L(@"panel.power.batterySub");
+        time = left ?: @"";
     }
     if (!power.online && power.estimatedLoad)
         time = [NSString stringWithFormat:L(@"nu.age"),power.sampleAge];
@@ -3365,7 +3370,7 @@ static NSBitmapImageRep *bitmap(NSSize size, CGFloat scale) {
 
     NSMutableArray<NSString *> *watts = [NSMutableArray array];
     NSColor *wattsColor = nil;
-    if (power.batteryInstalled && power.batteryWattsKnown && !power.waitingLoad) {
+    if (!split && !onBattery && power.batteryInstalled && power.batteryWattsKnown && !power.waitingLoad) {
         NSString *direction = L(power.batteryW>0 ? @"unified.in" : power.batteryW<0 ? @"unified.out" : @"live.battery");
         [watts addObject:[NSString stringWithFormat:@"%@ %.2f W",direction,fabs(power.batteryW)]];
         if (power.batteryW > 0) wattsColor = batteryChargeColor(power.fastCharging);
@@ -3373,20 +3378,20 @@ static NSBitmapImageRep *bitmap(NSSize size, CGFloat scale) {
     }
     if (power.online && power.voltageMv && power.batteryWattsKnown)
         [watts addObject:[NSString stringWithFormat:@"%@ · %d mA", ErhaiVolts(power.voltageMv), power.amperageMa]];
+    [_powerDetail setKey:L(split ? @"panel.power.kv.cell" : @"panel.power.kv.power") ofRow:_powerWattsRow];
     reshape |= [_powerDetail setValue:watts.count ? ErhaiJoin(watts) : nil ofRow:_powerWattsRow];
     [_powerDetail setKeyColor:wattsColor ofRow:_powerWattsRow];
     [_powerDetail setValueColor:wattsColor ofRow:_powerWattsRow];
 
-    BOOL showFlow = NO;
-    if (power.online && power.charging && power.inputKnown && power.batteryWattsKnown && power.inputW > 0.05 && power.batteryW >= 0.0) {
-        double totalW = MAX(power.inputW, power.batteryW);
+    if (split) {
+        double totalW = power.inputW;
         double chgW = power.batteryW;
         double sysW = MAX(0.0, totalW - chgW);
         double chgFrac = chgW / totalW;
         double sysFrac = sysW / totalW;
         NSColor *chgCol = batteryChargeColor(power.fastCharging);
         NSColor *sysCol = systemPowerColor();
-        [_powerFlowBar setTitle:[NSString stringWithFormat:@"%@ %.2f W", L(@"panel.power.kv.input"), totalW]
+        [_powerFlowBar setTitle:@""
                        segments:@[@(chgFrac), @(sysFrac)]
                          colors:@[chgCol, sysCol]
                          legend:@[L(@"unified.in"),L(@"nu.systemEstimate")]
@@ -3394,18 +3399,9 @@ static NSBitmapImageRep *bitmap(NSSize size, CGFloat scale) {
                            [NSString stringWithFormat:@"%.2f W  ·  %d%%",chgW,(int)llround(chgFrac*100)],
                            [NSString stringWithFormat:@"%.2f W  ·  %d%%",sysW,100-(int)llround(chgFrac*100)]
                        ]];
-        showFlow = YES;
-    } else if (!power.online && power.batteryInstalled && power.loadW > 0.05 && !power.waitingLoad) {
-        NSColor *disCol = batteryDischargeColor();
-        [_powerFlowBar setTitle:L(@"unified.out")
-                       segments:@[@1.0]
-                         colors:@[disCol]
-                         legend:@[L(@"live.power")]
-                       readings:@[[NSString stringWithFormat:@"%.2f W",power.loadW]]];
-        showFlow = YES;
     }
-    if (showFlow != _powerFlowVisible) {
-        _powerFlowVisible = showFlow;
+    if (split != _powerFlowVisible) {
+        _powerFlowVisible = split;
         reshape = YES;
     }
 

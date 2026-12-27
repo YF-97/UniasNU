@@ -173,7 +173,7 @@
 "nu.auto" = "自动配置";
 "nu.wait" = "等待放电采样";
 "nu.estimate" = "整机约 %@";
-"nu.age" = "电池供电 · %u 秒前读取";
+"nu.age" = "功耗采样于 %u 秒前";
 "nu.proxyMark" = "代理";
 "about.nuIntro" = "小米平板 6S Pro 的轻量菜单栏监控工具。";
 "about.nuOriginal" = "原项目与原作者";

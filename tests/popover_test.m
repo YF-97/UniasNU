@@ -282,6 +282,32 @@ int main(void) {
         assert(NSMinY(graphics.frame)==NSMinY(memory.frame) && NSMaxX(graphics.frame)<NSMinX(memory.frame));
         assertRows([unified valueForKey:@"gpuRows"],graphics);
 
+        NSView *levelBar = [unified valueForKey:@"powerBarView"];
+        NSView *flowBar = [unified valueForKey:@"powerFlowBar"];
+        ErhaiPowerSample sample = {.valid=YES,.batteryInstalled=YES,.percent=98,
+            .online=YES,.charging=YES,.inputKnown=YES,.inputW=12.43,
+            .voltageMv=4430,.amperageMa=257,.batteryWattsKnown=YES,.batteryW=1.14};
+        double samples[6]={0};
+        for (int mode=0; mode<4; ++mode) {
+            sample.online=mode!=1;
+            sample.charging=mode==0 || mode==3;
+            sample.batteryW=mode==1 ? -5 : sample.charging ? 1.14 : 0;
+            sample.loadW=mode==1 ? 5 : 0;
+            [unified updateWithCpu:(ErhaiCpuSample){0} cpuSparkline:samples cpuCount:6
+                memory:(ErhaiMemSample){0} details:(ErhaiPanelDetails){0}
+                network:(ErhaiNetSample){0} rxSparkline:samples txSparkline:samples
+                netCount:6 power:sample thermalState:NSProcessInfoThermalStateNominal];
+            if (mode==0 && getenv("NU_CHARGE_PREVIEW"))
+                [[unified snapshotPNG] writeToFile:@"build/charge-preview.png" atomically:YES];
+            assert(levelBar.hidden == sample.charging && flowBar.hidden != levelBar.hidden);
+            if (sample.charging || !sample.online) assert([[unified valueForKey:@"flowRow"] isHidden]);
+            if (!sample.online) assert([[unified valueForKey:@"powerWattsRow"] isHidden]);
+            unified.expanded=NO;
+            assert(!levelBar.hidden && flowBar.hidden);
+            unified.expanded=YES;
+            assert(levelBar.hidden != flowBar.hidden);
+        }
+        feed(unified,12,0,1);
         [unified toggleAppsMode];
         NSView *cpuApps = [unified valueForKey:@"cpuAppsView"];
         NSView *memApps = [unified valueForKey:@"memAppsView"];

@@ -173,7 +173,7 @@
 "nu.auto" = "Auto";
 "nu.wait" = "Waiting for data";
 "nu.estimate" = "Est. %@";
-"nu.age" = "Battery · %u s ago";
+"nu.age" = "Sampled %u s ago";
 "nu.proxyMark" = "Proxy";
 "about.nuIntro" = "A lightweight menu bar monitor for Xiaomi Pad 6S Pro.";
 "about.nuOriginal" = "Original project and author";
