@@ -1,0 +1,22 @@
+name: Publish verified Unias NU v0.2.3
+on:
+  push:
+    branches: ['publish/v0.2.3']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Verify tablet package and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git cat-file -p HEAD | awk '/^parent / {print $2;exit}')" = "6b8148a32efad3424b59ae18a7e608140916a035"
+          sha256sum -c SHA256SUMS.txt
+          gh release create v0.2.3 --target 6b8148a32efad3424b59ae18a7e608140916a035 --title "Unias NU v0.2.3 · 应用占用与功率分配" --notes-file RELEASE.md --draft UniasNU-v0.2.3-sheng-arm64.zip SHA256SUMS.txt RELEASE.md
+          gh release edit v0.2.3 --draft=false --latest
