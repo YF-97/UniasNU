@@ -99,6 +99,9 @@ int main(void) {
 
     // Counter rollback (e.g. after sleep/reboot) -> unavailable and re-baselines.
     assert(nuFpsSample(&tracker, 50ULL, 20ULL * sec, &fps) == 0);
+    // The rollback drops the repeated reading as well: the 50 ms sample right after it is unavailable.
+    assert(nuFpsSample(&tracker, 51ULL, 20ULL * sec + 50000000ULL, &fps) == 0);
+    assert(!tracker.hasLast && tracker.prevRetires == 50ULL && tracker.prevNs == 20ULL * sec);
     assert(nuFpsSample(&tracker, 170ULL, 21ULL * sec, &fps) == 1);
     assert(approx(fps, 120.0));
 
