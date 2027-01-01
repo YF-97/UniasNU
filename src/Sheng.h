@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 // Read each diagnostic once per sample. Never execute shell commands from the app.
 #pragma once
+#include <errno.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -87,5 +89,105 @@ static inline int nuCoreSnapshot(const char *buf, double cores[8]) {
         p=end+1;
     }
     memcpy(cores,result,sizeof result);
+    return 1;
+}
+
+// Parse an unsigned 64-bit integer value for a whole key=value token on this line.
+// Returns 1 on success; 0 when missing, malformed, negative, or out of range.
+static inline int nuFieldU64(const char *line, const char *key, uint64_t *out) {
+    if (!line || !key || !*key || !out) return 0;
+    size_t len = strlen(key);
+    while (*line && *line != '\n' && *line != '\r') {
+        while (*line == ' ' || *line == '\t') ++line;
+        if (!*line || *line == '\n' || *line == '\r') break;
+        if (!strncmp(line, key, len)) {
+            const char *val = line + len;
+            if (*val < '0' || *val > '9') return 0;
+            char *end = NULL;
+            errno = 0;
+            unsigned long long v = strtoull(val, &end, 10);
+            if (errno != 0 || end == val ||
+                (*end && *end != ' ' && *end != '\t' && *end != '\r' && *end != '\n')) {
+                return 0;
+            }
+            *out = (uint64_t)v;
+            return 1;
+        }
+        line += strcspn(line, " \t\r\n");
+    }
+    return 0;
+}
+
+// Parse the monotonic swap-retire frame counter from kern.unixnu_disp_diag.
+static inline int nuSwapRetires(const char *buf, uint64_t *retires) {
+    return nuFieldU64(nuLine(buf, "[swap stats] "), "retires=", retires);
+}
+
+// Monotonic compositor frame-rate tracker backed by consecutive swap-retire counts.
+// Besides the timer, a wake notice, a power event or a click can sample right after another sample: under 200 ms
+// one retire quantizes to hundreds of fps, so the last reading is repeated and the baseline stays. Over 30 s
+// (sleep, a closed panel) the retires belong to no refresh interval, so the tracker starts over.
+#define kNuFpsMinIntervalNs 200000000ULL
+#define kNuFpsMaxIntervalNs 30000000000ULL
+
+typedef struct {
+    int valid;
+    int hasLast;
+    uint64_t prevRetires;
+    uint64_t prevNs;
+    double lastFps;
+} NuFps;
+
+// The next sample starts over: the display slept or the session locked in between.
+static inline void nuFpsReset(NuFps *state) {
+    if (!state) return;
+    state->valid = 0;
+    state->hasLast = 0;
+    state->prevRetires = 0;
+    state->prevNs = 0;
+    state->lastFps = 0.0;
+}
+
+// Computes average frame rate (retires / second) over the monotonic interval since the previous sample.
+// The first sample, a counter rollback and a gap over kNuFpsMaxIntervalNs report unavailable (0) and re-baseline;
+// a non-positive dt reports unavailable and keeps the baseline. An interval under kNuFpsMinIntervalNs keeps the
+// baseline and repeats the previous valid reading, or reports unavailable when there is none.
+static inline int nuFpsSample(NuFps *state, uint64_t retires, uint64_t nowNs, double *fps) {
+    if (!state || !fps) return 0;
+    if (!state->valid) {
+        state->prevRetires = retires;
+        state->prevNs = nowNs;
+        state->valid = 1;
+        state->hasLast = 0;
+        return 0;
+    }
+    if (nowNs <= state->prevNs) return 0;
+    if (retires < state->prevRetires) {
+        state->prevRetires = retires;
+        state->prevNs = nowNs;
+        state->hasLast = 0;
+        return 0;
+    }
+    uint64_t dNs = nowNs - state->prevNs;
+    if (dNs > kNuFpsMaxIntervalNs) {
+        state->prevRetires = retires;
+        state->prevNs = nowNs;
+        state->hasLast = 0;
+        return 0;
+    }
+    if (dNs < kNuFpsMinIntervalNs) {
+        if (state->hasLast) {
+            *fps = state->lastFps;
+            return 1;
+        }
+        return 0;
+    }
+    uint64_t dRetires = retires - state->prevRetires;
+    double rate = (double)dRetires * 1e9 / (double)dNs;
+    state->prevRetires = retires;
+    state->prevNs = nowNs;
+    state->lastFps = rate;
+    state->hasLast = 1;
+    *fps = rate;
     return 1;
 }

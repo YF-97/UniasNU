@@ -17,7 +17,7 @@ The lightning bolt fills with battery level. Green means external power and blue
 
 Expand the details and click the Mi icon to toggle CPU and resident memory rankings.
 
-One panel combines per-core utilization, cluster clocks and temperatures, GPU, memory and power. When plugged in, estimated system draw includes conversion losses. Inspired by the information layout of [PhotonTray](https://github.com/Wlenk/PhotonTray), independently implemented with the existing native collectors and AppKit. Previous performance numbers apply to 0.1.0 only.
+One panel combines per-core utilization, cluster clocks and temperatures, GPU, memory and power, alongside display refresh rate and actual compositor frame rate (averaged over the refresh interval from `kern.unixnu_disp_diag`; reads `0` when static due to on-demand compositing, optional menu bar FPS column off by default, and diagnostic format may change with kernel updates). When plugged in, estimated system draw includes conversion losses. Inspired by the information layout of [PhotonTray](https://github.com/Wlenk/PhotonTray), independently implemented with the existing native collectors and AppKit. Previous performance numbers apply to 0.1.0 only.
 
 ## Install
 

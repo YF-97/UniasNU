@@ -1450,7 +1450,7 @@ static void erhaiSampleTopProcesses(NSMutableDictionary<NSNumber *, NSNumber *> 
     }
 }
 
-#pragma mark - Compact Hardware 2x2 Grid
+#pragma mark - Compact Hardware 1-2-1 Grid
 
 @interface ErhaiHwGridView : NSView
 - (void)setDisplayKey:(NSString *)dk val:(NSString *)dv
@@ -1487,8 +1487,15 @@ static void erhaiSampleTopProcesses(NSMutableDictionary<NSNumber *, NSNumber *> 
     (void)dirtyRect;
     NSRect b = self.bounds;
     CGFloat gap = 4.0;
-    CGFloat cellW = floor((b.size.width - 2.0 * kInset - gap) * 0.5);
+    CGFloat fullW = b.size.width - 2.0 * kInset;
+    CGFloat cellW = floor((fullW - gap) * 0.5);
     CGFloat cellH = 19.0;
+    NSRect rects[4] = {
+        NSMakeRect(kInset, 0.0, fullW, cellH),
+        NSMakeRect(kInset, cellH + gap, cellW, cellH),
+        NSMakeRect(kInset + cellW + gap, cellH + gap, fullW - cellW - gap, cellH),
+        NSMakeRect(kInset, 2.0 * (cellH + gap), fullW, cellH),
+    };
 
     NSColor *tileBg = dynamicColor([NSColor colorWithWhite:0.0 alpha:0.038],
                                    [NSColor colorWithWhite:1.0 alpha:0.045]);
@@ -1502,10 +1509,8 @@ static void erhaiSampleTopProcesses(NSMutableDictionary<NSNumber *, NSNumber *> 
                           NSParagraphStyleAttributeName: ps };
 
     for (int i = 0; i < 4; ++i) {
-        int col = i % 2, row = i / 2;
-        CGFloat x = kInset + (CGFloat)col * (cellW + gap);
-        CGFloat y = (CGFloat)row * (cellH + gap);
-        NSRect cell = NSMakeRect(x, y, cellW, cellH);
+        NSRect cell = rects[i];
+        CGFloat x = cell.origin.x, y = cell.origin.y, w = cell.size.width;
         NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:cell xRadius:5.0 yRadius:5.0];
         [tileBg setFill];
         [p fill];
@@ -1519,10 +1524,10 @@ static void erhaiSampleTopProcesses(NSMutableDictionary<NSNumber *, NSNumber *> 
         CGFloat textY = y + floor((cellH - ksz.height) * 0.5);
         [k drawAtPoint:NSMakePoint(x + 5.0, textY) withAttributes:ka];
         CGFloat valX = x + 5.0 + ceil(ksz.width) + 3.0;
-        CGFloat valW = MAX(8.0, (x + cellW - 5.0) - valX);
+        CGFloat valW = MAX(8.0, (x + w - 5.0) - valX);
         NSSize vsz = [v sizeWithAttributes:va];
         CGFloat drawW = MIN(ceil(vsz.width), valW);
-        CGFloat drawX = x + cellW - 5.0 - drawW;
+        CGFloat drawX = x + w - 5.0 - drawW;
         if (drawX < valX) { drawX = valX; drawW = valW; }
         [v drawInRect:NSMakeRect(drawX, textY, drawW, ceil(vsz.height)) withAttributes:va];
     }
@@ -1824,6 +1829,7 @@ typedef struct {
 static const ErhaiFlagBox kBarBoxes[] = {
     { ErhaiFlagBarCpu, @"cust.bar.cpu" },
     { ErhaiFlagBarGPU, @"nu.gpu" },
+    { ErhaiFlagBarFPS, @"nu.fps" },
     { ErhaiFlagBarMemory, @"cust.bar.memory" },
     { ErhaiFlagBarNetwork, @"cust.bar.network" },
     { ErhaiFlagBarPower, @"cust.bar.power" },
@@ -2333,7 +2339,7 @@ static NSTextField *addLabel(NSView *parent, NSFont *font, NSColor *color, NSTex
 - (CGFloat)addFlagBoxes:(const ErhaiFlagBox *)boxes count:(NSUInteger)count to:(NSView *)card {
     CGFloat columnW = (kInnerWidth - 2 * kInset - 6.0) / 2.0;
     for (NSUInteger i = 0; i < count; ++i) {
-        BOOL last = i + 1 == count;
+        BOOL last = (i + 1 == count) && (i % 2 == 0);
         NSButton *box = [NSButton checkboxWithTitle:L(boxes[i].label) target:self action:@selector(onFlagBox:)];
         box.font = bodyFont();
         box.tag = (NSInteger)boxes[i].flag;
@@ -2823,9 +2829,9 @@ static NSTextField *addLabel(NSView *parent, NSFont *font, NSColor *color, NSTex
         _hwDetail.hidden = YES;
         _hwGridView.hidden = !_expanded;
         if (!_expanded) return 0.0;
-        CGFloat gridH = 42.0; // 2 rows * 19pt + 4pt gap
+        CGFloat gridH = 65.0; // 3 rows * 19pt + 2 * 4pt gap
         _hwGridView.frame = NSMakeRect(0, 26.0, kInnerWidth, gridH);
-        return 26.0 + gridH + 6.0; // 74pt total compact card
+        return 26.0 + gridH + 6.0; // 97pt total compact card
     }
     CGFloat h = [self heightWithDetail:_hwDetail base:kHardwareHeader width:kInnerWidth];
     return h > kHardwareHeader ? h : 0.0;
@@ -3438,6 +3444,10 @@ static NSBitmapImageRep *bitmap(NSSize size, CGFloat scale) {
     if (details.displayValid) {
         [displayShort addObject:ErhaiResolution(details.displayWidthPx, details.displayHeightPx)];
         if (details.displayRefreshHz >= 1.0) [displayShort addObject:ErhaiHz(details.displayRefreshHz)];
+    }
+    if (_model.sheng || details.compositorFpsValid) {
+        NSString *fps = details.compositorFpsValid ? ErhaiFps(details.compositorFps) : @"--";
+        [displayShort addObject:[NSString stringWithFormat:L(@"panel.hw.val.fps"), fps]];
     }
     NSMutableArray<NSString *> *display = [displayShort mutableCopy];
     if (details.brightnessValid) [display addObject:[NSString stringWithFormat:L(@"panel.hw.val.brightness"),

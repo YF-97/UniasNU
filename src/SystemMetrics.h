@@ -62,6 +62,7 @@ typedef NS_OPTIONS(uint32_t, ErhaiDetail) {
     ErhaiDetailGPU = 1u << 7,
     ErhaiDetailScreen = 1u << 8,
     ErhaiDetailHardware = 1u << 6,
+    ErhaiDetailFPS = 1u << 9,
 };
 
 // Profile sources found on this machine; a configured source that is not found hides what it feeds.
@@ -113,6 +114,8 @@ typedef struct {
     uint32_t displayWidthPx;
     uint32_t displayHeightPx;
     double displayRefreshHz;
+    BOOL compositorFpsValid;
+    double compositorFps;
     BOOL brightnessValid;
     double brightnessPct;
 
@@ -181,6 +184,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (ErhaiPowerSample)readPowerFull:(BOOL)full;
 // The display mode is read again after the screen parameters change.
 - (void)displayChanged;
+// Forgets the compositor FPS baseline and last reading, so the first sample after sleep or screen off starts over.
+- (void)resetFps;
 
 @end
 

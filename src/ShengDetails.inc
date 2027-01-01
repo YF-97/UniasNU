@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
-static void nuDetails(ErhaiPanelDetails *out, ErhaiDetail what) {
+static void nuDetails(ErhaiPanelDetails *out, ErhaiDetail what, NuFps *fps) {
     char buf[32768];
     if ((what & ErhaiDetailClusters) && nuRead("kern.unixnu_cpufreq", buf, sizeof buf) &&
         nuField(buf,"available=",1) == 1 && nuField(buf,"version=",1) == 1) {
@@ -16,7 +16,7 @@ static void nuDetails(ErhaiPanelDetails *out, ErhaiDetail what) {
             if (max > 0) c->limitMhz = max / 1000.;
         }
     }
-    if (!(what & (ErhaiDetailCpuTemp|ErhaiDetailHardware|ErhaiDetailGPU)) ||
+    if (!(what & (ErhaiDetailCpuTemp|ErhaiDetailHardware|ErhaiDetailGPU|ErhaiDetailScreen|ErhaiDetailFPS)) ||
         !nuRead("kern.unixnu_disp_diag", buf, sizeof buf)) return;
     const char *t = nuLine(buf,"[thermal] ");
     if (t) {
@@ -43,4 +43,14 @@ static void nuDetails(ErhaiPanelDetails *out, ErhaiDetail what) {
     out->gpuLevel = nuField(dcvs,"level=",8);
     int busy = nuField(dcvs,"busy=",100);
     if (busy >= 0) { out->gpuBusyValid = YES; out->gpuBusy = busy; }
+    uint64_t retires = 0;
+    if (nuSwapRetires(buf, &retires)) {
+        double rate = 0.0;
+        if (nuFpsSample(fps, retires, clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW), &rate)) {
+            out->compositorFpsValid = YES;
+            out->compositorFps = rate;
+        }
+    } else if (fps) {
+        nuFpsReset(fps);
+    }
 }

@@ -150,6 +150,7 @@
 "panel.hw.kv.uptime" = "運作時間";
 "panel.hw.kv.system" = "系統";
 "panel.hw.val.brightness" = "亮度 %@";
+"panel.hw.val.fps" = "實際 %@";
 "cust.refresh.seconds" = "%g 秒";
 "switch.error.unavailable" = "找不到切換系統所需的 %@ 服務。";
 "switch.error.rejected" = "裝置沒有接受啟動請求（0x%x）。";
@@ -164,6 +165,7 @@
 "cust.bar.bolt" = "閃電";
 "cust.bar.percent" = "百分比";
 "nu.gpu" = "GPU 佔用";
+"nu.fps" = "實際幀率 (FPS)";
 "nu.tint" = "數字跟隨圖示變色";
 "nu.proxy" = "系統代理";
 "nu.off" = "未開啟";

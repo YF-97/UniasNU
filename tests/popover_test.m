@@ -40,7 +40,8 @@ static ErhaiStatusPopoverController *panel(ErhaiProfile *profile, BOOL expanded)
     return c;
 }
 
-static void feed(ErhaiStatusPopoverController *c, double totalGiB, double swapGiB, int pressure) {
+// A compositor frame rate below 0 leaves it unavailable, as on a Mac.
+static void feed(ErhaiStatusPopoverController *c, double totalGiB, double swapGiB, int pressure, double fps) {
     const uint64_t gib = 1ULL << 30;
     double history[kErhaiSparklineCap] = { 10, 20, 15, 30, 25, 23 };
     ErhaiCpuSample cpu = { .valid = YES, .totalPercent = 23, .userPercent = 15, .systemPercent = 8 };
@@ -57,7 +58,8 @@ static void feed(ErhaiStatusPopoverController *c, double totalGiB, double swapGi
                             .gpuIrqActive = YES, .gpuTempValid = YES, .gpuTempC = 105, .skinTempValid = YES,
                             .skinTempC = 55, .gpuFreqValid = YES, .gpuMaxMhz = 1100, .gpuLimitMhz = 900,
                             .displayValid = YES, .displayWidthPx = 2800, .displayHeightPx = 2000,
-                            .displayRefreshHz = 144, .brightnessValid = YES, .brightnessPct = 100,
+                            .displayRefreshHz = 144, .compositorFpsValid = fps >= 0.0, .compositorFps = fps,
+                            .brightnessValid = YES, .brightnessPct = 100,
                             .storageValid = YES, .storageTotalBytes = 1907 * gib, .storageUsedBytes = 1000 * gib,
                             .uptimeSeconds = 99 * 86400 + 23 * 3600 };
     d.clusters[0] = (ErhaiClusterInfo){ .cores = 2, .freqValid = YES, .mhz = 4320, .limitMhz = 4320 };
@@ -102,7 +104,7 @@ static void testNothingTruncated(ErhaiProfile *profile) {
     for (unsigned t = 0; t < 5; ++t) {
         for (unsigned w = 0; w < 5; ++w) {
             for (unsigned p = 0; p < 3; ++p) {
-                feed(c, totals[t], swaps[w], pressures[p]);
+                feed(c, totals[t], swaps[w], pressures[p], -1.0);
                 failures += truncated(c.view);
             }
         }
@@ -135,7 +137,7 @@ static void testLayout(ErhaiProfile *profile) {
     CGFloat collapsedPower = 0;
     for (int expanded = 0; expanded < 2; ++expanded) {
         ErhaiStatusPopoverController *c = panel(profile, expanded);
-        feed(c, 16, 0, 1);
+        feed(c, 16, 0, 1, -1.0);
         NSMutableArray<NSString *> *order = [@[@"computeRow", @"netCard", @"powerCard", @"hwCard", @"expandToggleBtn",
                                                @"controlsCard", @"switchCard"] mutableCopy];
         if (!expanded) [order removeObject:@"hwCard"];
@@ -274,13 +276,32 @@ int main(void) {
         ErhaiStatusPopoverController *unified=[[ErhaiStatusPopoverController alloc] initWithModel:device store:prefs];
         (void)unified.view;
         unified.expanded=YES;
-        feed(unified,12,0,1);
+        feed(unified,12,0,1,120.0);
         NSView *processor=[unified valueForKey:@"cpuCard"];
         NSView *graphics=[unified valueForKey:@"gpuCard"];
         NSView *memory=[unified valueForKey:@"memCard"];
         assert(NSWidth(processor.frame)==336 && NSMaxY(processor.frame)<NSMinY(graphics.frame));
         assert(NSMinY(graphics.frame)==NSMinY(memory.frame) && NSMaxX(graphics.frame)<NSMinX(memory.frame));
         assertRows([unified valueForKey:@"gpuRows"],graphics);
+        // The frame rate beside the refresh rate sits in the 1-2-1 grid: 65 pt of it in a 97 pt hardware card,
+        // which collapses away as a whole.
+        NSView *hwGrid=[unified valueForKey:@"hwGridView"];
+        NSView *hwCard=[unified valueForKey:@"hwCard"];
+        assert(!hwGrid.hidden && NSHeight(hwGrid.frame)==65 && !hwCard.hidden && NSHeight(hwCard.frame)==97);
+        unified.expanded=NO;
+        assert(hwCard.hidden);
+        unified.expanded=YES;
+        // Customize: the eight menu bar checkboxes, GPU and FPS included, stay inside their card.
+        unified.customizeMode=YES;
+        NSView *barCard=[unified valueForKey:@"barPrefCard"];
+        unsigned barBoxes=0;
+        for (NSButton *box in [unified valueForKey:@"flagBoxes"]) {
+            if (box.superview!=barCard) continue;
+            assertInside(box,barCard);
+            ++barBoxes;
+        }
+        assert(barBoxes==8);
+        unified.customizeMode=NO;
 
         NSView *levelBar = [unified valueForKey:@"powerBarView"];
         NSView *flowBar = [unified valueForKey:@"powerFlowBar"];
@@ -307,7 +328,7 @@ int main(void) {
             unified.expanded=YES;
             assert(levelBar.hidden != flowBar.hidden);
         }
-        feed(unified,12,0,1);
+        feed(unified,12,0,1,120.0);
         [unified toggleAppsMode];
         NSView *cpuApps = [unified valueForKey:@"cpuAppsView"];
         NSView *memApps = [unified valueForKey:@"memAppsView"];
