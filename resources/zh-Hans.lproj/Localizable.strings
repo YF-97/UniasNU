@@ -150,6 +150,7 @@
 "panel.hw.kv.uptime" = "运行";
 "panel.hw.kv.system" = "系统";
 "panel.hw.val.brightness" = "亮度 %@";
+"panel.hw.val.fps" = "实际 %@";
 "cust.refresh.seconds" = "%g 秒";
 "switch.error.unavailable" = "找不到切换系统所需的 %@ 服务。";
 "switch.error.rejected" = "设备没有接受启动请求（0x%x）。";
@@ -164,6 +165,7 @@
 "cust.bar.bolt" = "闪电";
 "cust.bar.percent" = "百分比";
 "nu.gpu" = "GPU 占用";
+"nu.fps" = "实际帧率 (FPS)";
 "nu.tint" = "数字跟随图标变色";
 "nu.proxy" = "系统代理";
 "nu.off" = "未开启";

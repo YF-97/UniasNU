@@ -39,6 +39,8 @@ static NSImage *makeBarSymbol(NSString *name, CGFloat ptSize, NSFontWeight weigh
     _wattFont = [NSFont monospacedDigitSystemFontOfSize:8.5 weight:NSFontWeightSemibold];
     _font = [NSFont monospacedDigitSystemFontOfSize:9 weight:NSFontWeightSemibold];
     _gaugeIcon = makeBarSymbol(@"gauge.with.dots.needle.33percent", 13, NSFontWeightRegular, NSImageSymbolScaleMedium);
+    _gpuBusy = -1;
+    _fps = -1;
     return self;
 }
 
@@ -62,8 +64,9 @@ static BOOL showsPower(ErhaiPrefs prefs, ErhaiPowerSample power) {
     }
     BOOL showCpu = prefs.flags[ErhaiFlagBarCpu], showMem = prefs.flags[ErhaiFlagBarMemory];
     BOOL showPwr = showsPower(prefs, power);
-    return [NSString stringWithFormat:@"G%d:%d:T%d|ND%d|C%d:%@|M%d:%@|N%d:%d:%d:%s:%s|P%d:%d:%d:%@:%@",
+    return [NSString stringWithFormat:@"G%d:%d:F%d:%d:T%d|ND%d|C%d:%@|M%d:%@|N%d:%d:%d:%s:%s|P%d:%d:%d:%@:%@",
             prefs.flags[ErhaiFlagBarGPU], prefs.flags[ErhaiFlagBarGPU] ? _gpuBusy : -1,
+            prefs.flags[ErhaiFlagBarFPS], prefs.flags[ErhaiFlagBarFPS] ? _fps : -1,
             prefs.flags[ErhaiFlagTintValues], prefs.flags[ErhaiFlagBarNetDualStacked],
             showCpu, showCpu && cpu.valid ? ErhaiPercent(cpu.totalPercent) : @"",
             showMem, showMem && mem.valid ? ErhaiPercent(mem.usedPercent) : @"",
@@ -197,9 +200,10 @@ static CGImageRef _Nullable createOffscreenBarImage(
     BOOL showCpu = prefs.flags[ErhaiFlagBarCpu], showMem = prefs.flags[ErhaiFlagBarMemory];
     BOOL showNet = prefs.flags[ErhaiFlagBarNetwork], dual = prefs.flags[ErhaiFlagBarNetDualStacked];
     BOOL showPowerNow = showsPower(prefs, power);
-    BOOL gpu = prefs.flags[ErhaiFlagBarGPU], tint = prefs.flags[ErhaiFlagTintValues];
+    BOOL gpu = prefs.flags[ErhaiFlagBarGPU], showFps = prefs.flags[ErhaiFlagBarFPS], tint = prefs.flags[ErhaiFlagTintValues];
     int busy = _gpuBusy;
-    if (!gpu && !showCpu && !showMem && !showNet && !showPowerNow) {
+    int fps = _fps;
+    if (!gpu && !showFps && !showCpu && !showMem && !showNet && !showPowerNow) {
         NSImage *icon = _gaugeIcon;
         NSSize isz = icon.size;
         CGFloat totalWidth = ceil(isz.width) + 2.0 * kOuterMarginX;
@@ -211,9 +215,9 @@ static CGImageRef _Nullable createOffscreenBarImage(
         });
     }
 
-    unsigned count = gpu + showCpu + showMem + showNet + showPowerNow;
+    unsigned count = gpu + showFps + showCpu + showMem + showNet + showPowerNow;
     CGFloat trim = showNet && showPowerNow ? kGap - kNetworkPowerGap : 0;
-    CGFloat width = 2*kOuterMarginX - trim + (count-1)*kGap + (gpu+showCpu+showMem)*kMetric
+    CGFloat width = 2*kOuterMarginX - trim + (count-1)*kGap + (gpu+showFps+showCpu+showMem)*kMetric
                     + showNet*kNetwork + showPowerNow*kPower;
     if (outWidth) *outWidth = width;
     NSFont *font = _font, *wattFont = _wattFont;
@@ -250,6 +254,12 @@ static CGImageRef _Nullable createOffscreenBarImage(
         };
         if (showCpu) metric(NO,cpu.valid,cpu.totalPercent);
         if (gpu) metric(2,busy>=0,busy);
+        if (showFps) {
+            NSColor *ink = fps > 0 ? green : gray;
+            line(@"FPS",kMetric,5.5,ink);
+            line(fps >= 0 ? [NSString stringWithFormat:@"%d",fps] : @"--",kMetric,16.5,tint ? ink : fg);
+            x += kMetric+kGap;
+        }
         if (showMem) metric(YES,mem.valid,mem.usedPercent);
         if (showNet) {
             NSColor *proxy = dark ? [NSColor colorWithSRGBRed:.82 green:.66 blue:1 alpha:1]

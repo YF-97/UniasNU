@@ -353,6 +353,10 @@ static inline NSString *ErhaiHz(double hz) {
     return [NSString stringWithFormat:@"%.0f Hz", hz];
 }
 
+static inline NSString *ErhaiFps(double fps) {
+    return [NSString stringWithFormat:@"%lld fps", isfinite(fps) && fps > 0.0 ? llround(fps) : 0LL];
+}
+
 static inline NSString *ErhaiResolution(uint32_t width, uint32_t height) {
     return [NSString stringWithFormat:@"%u×%u", width, height];
 }

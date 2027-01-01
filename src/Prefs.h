@@ -21,6 +21,7 @@ typedef NS_ENUM(NSUInteger, ErhaiFlag) {
     ErhaiFlagReverseTrackpad,
     ErhaiFlagBarBolt,
     ErhaiFlagBarGPU,
+    ErhaiFlagBarFPS,
     ErhaiFlagTintValues,
     ErhaiFlagCount,
 };

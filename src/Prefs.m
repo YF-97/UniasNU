@@ -9,6 +9,7 @@ static const struct {
 } kFlags[ErhaiFlagCount] = {
     [ErhaiFlagBarBolt] = { @"BarBatteryBolt", YES },
     [ErhaiFlagBarGPU] = { @"ShowGPU", YES },
+    [ErhaiFlagBarFPS] = { @"ShowFPS", NO },
     [ErhaiFlagTintValues] = { @"BarTintValues", NO },
     [ErhaiFlagBarCpu] = { @"ShowCPU", YES },
     [ErhaiFlagBarMemory] = { @"ShowMemory", YES },

@@ -150,6 +150,7 @@
 "panel.hw.kv.uptime" = "Uptime";
 "panel.hw.kv.system" = "System";
 "panel.hw.val.brightness" = "Brightness %@";
+"panel.hw.val.fps" = "Actual %@";
 "cust.refresh.seconds" = "%gs";
 "switch.error.unavailable" = "The %@ service that switches operating systems is not available.";
 "switch.error.rejected" = "The device did not accept the boot request (0x%x).";
@@ -164,6 +165,7 @@
 "cust.bar.bolt" = "Lightning";
 "cust.bar.percent" = "Percent";
 "nu.gpu" = "GPU usage";
+"nu.fps" = "Frame rate (FPS)";
 "nu.tint" = "Tint values";
 "nu.proxy" = "System proxy";
 "nu.off" = "Off";

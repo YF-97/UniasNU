@@ -9,6 +9,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 @interface ErhaiMenuBarRenderer : NSObject
 @property(nonatomic) int gpuBusy; // -1 when unavailable
+@property(nonatomic) int fps; // -1 when unavailable
 
 // Computes a deduplication key for the current bar state; if unchanged from
 // lastSignature (along with appearance and backing scale), callers can skip

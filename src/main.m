@@ -96,7 +96,8 @@ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
         ErhaiStatusApp *app = weakSelf;
         if (!app || !app->_popoverOpen) return;
         app->_details = [app->_metrics sampleDetails:[app->_popoverController detailsNeeded] |
-            (app->_store.prefs.flags[ErhaiFlagBarGPU] ? ErhaiDetailGPU : 0)
+            (app->_store.prefs.flags[ErhaiFlagBarGPU] ? ErhaiDetailGPU : 0) |
+            (app->_store.prefs.flags[ErhaiFlagBarFPS] ? ErhaiDetailFPS : 0)
             primaryInterface:app->_net.primaryInterface];
         [app refreshPopoverTelemetry];
     };
@@ -245,7 +246,8 @@ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
     _mem = [_metrics sampleMemory];
     _net = [_metrics sampleNetwork];
     _details = [_metrics sampleDetails:[_popoverController detailsNeeded] |
-        (_store.prefs.flags[ErhaiFlagBarGPU] ? ErhaiDetailGPU : 0) primaryInterface:_net.primaryInterface];
+        (_store.prefs.flags[ErhaiFlagBarGPU] ? ErhaiDetailGPU : 0) |
+        (_store.prefs.flags[ErhaiFlagBarFPS] ? ErhaiDetailFPS : 0) primaryInterface:_net.primaryInterface];
     _power = [self samplePower:YES];
     _thermalState = [NSProcessInfo processInfo].thermalState;
     [self pushCpuSparklineSample];
@@ -398,10 +400,17 @@ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
     if (!btn || !_barContentLayer) return;
 
     ErhaiPrefs prefs = _store.prefs;
-    if (prefs.flags[ErhaiFlagBarGPU]) {
-        ErhaiPanelDetails gpu = sampled ? _details :
-            [_metrics sampleDetails:ErhaiDetailGPU primaryInterface:NULL];
-        _barRenderer.gpuBusy = gpu.gpuBusyValid ? gpu.gpuBusy : -1;
+    if (prefs.flags[ErhaiFlagBarGPU] || prefs.flags[ErhaiFlagBarFPS]) {
+        ErhaiDetail need = (prefs.flags[ErhaiFlagBarGPU] ? ErhaiDetailGPU : 0) |
+                           (prefs.flags[ErhaiFlagBarFPS] ? ErhaiDetailFPS : 0);
+        ErhaiPanelDetails diag = sampled ? _details :
+            [_metrics sampleDetails:need primaryInterface:NULL];
+        if (prefs.flags[ErhaiFlagBarGPU]) _barRenderer.gpuBusy = diag.gpuBusyValid ? diag.gpuBusy : -1;
+        if (prefs.flags[ErhaiFlagBarFPS]) {
+            _barRenderer.fps = diag.compositorFpsValid
+                ? (int)llround(isfinite(diag.compositorFps) && diag.compositorFps > 0.0 ? diag.compositorFps : 0.0)
+                : -1;
+        }
     }
     NSString *sig = [_barRenderer signatureForPrefs:prefs cpu:_cpu memory:_mem network:_net power:_power];
     NSAppearance *appearance = btn.effectiveAppearance ?: [NSAppearance currentDrawingAppearance];
@@ -568,8 +577,8 @@ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
     _popoverTimer = nil;
 
     ErhaiPrefs prefs = _store.prefs;
-    BOOL needIdleTimer = prefs.flags[ErhaiFlagBarGPU] || prefs.flags[ErhaiFlagBarCpu] || prefs.flags[ErhaiFlagBarMemory] ||
-                         prefs.flags[ErhaiFlagBarNetwork] || [self powerInBar];
+    BOOL needIdleTimer = prefs.flags[ErhaiFlagBarGPU] || prefs.flags[ErhaiFlagBarFPS] || prefs.flags[ErhaiFlagBarCpu] ||
+                         prefs.flags[ErhaiFlagBarMemory] || prefs.flags[ErhaiFlagBarNetwork] || [self powerInBar];
     double desiredIv = prefs.refreshSec;
 
     if (needIdleTimer) {
@@ -613,7 +622,8 @@ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
     [self updateActiveSubscriptions];
     if (_popoverOpen) {
         _details = [_metrics sampleDetails:[_popoverController detailsNeeded] |
-        (_store.prefs.flags[ErhaiFlagBarGPU] ? ErhaiDetailGPU : 0) primaryInterface:_net.primaryInterface];
+        (_store.prefs.flags[ErhaiFlagBarGPU] ? ErhaiDetailGPU : 0) |
+        (_store.prefs.flags[ErhaiFlagBarFPS] ? ErhaiDetailFPS : 0) primaryInterface:_net.primaryInterface];
         [self refreshPopoverTelemetry];
         [self refreshPopoverBootSwitch];
     }

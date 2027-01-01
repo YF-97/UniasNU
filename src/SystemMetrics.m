@@ -145,6 +145,7 @@ static BOOL readLimit(ErhaiSource *source, double *value, NSUInteger index) {
 
     BOOL _sheng;
     NuGauge _gauge;
+    NuFps _fps;
     NSDictionary *_proxyConfig;
     char _proxyTun[16];
     NSString *_proxyText;
@@ -630,7 +631,7 @@ static BOOL readLimit(ErhaiSource *source, double *value, NSUInteger index) {
         time_t now = time(NULL);
         if (_bootTime > 0 && now > _bootTime) out.uptimeSeconds = (uint64_t)(now - _bootTime);
     }
-    if (_sheng) nuDetails(&out, what);
+    if (_sheng) nuDetails(&out, what, &_fps);
     return out;
 }
 

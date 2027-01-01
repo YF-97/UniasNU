@@ -50,6 +50,20 @@ int main(void) {
         assert(![last isEqual:sig(p)]);
         last=sig(p); p.percent--;
         assert(![last isEqual:sig(p)]);
+        f.flags[ErhaiFlagBarFPS]=YES;
+        r.fps=-1;
+        NSString *fpsSig=[r signatureForPrefs:f cpu:c memory:m network:n power:p];
+        r.fps=0;
+        assert(![fpsSig isEqual:[r signatureForPrefs:f cpu:c memory:m network:n power:p]]);
+        fpsSig=[r signatureForPrefs:f cpu:c memory:m network:n power:p];
+        r.fps=82;
+        assert(![fpsSig isEqual:[r signatureForPrefs:f cpu:c memory:m network:n power:p]]);
+        CGFloat fpsW=0;
+        CGImageRef fpsIm=[r createBarCGImageForPrefs:f cpu:c memory:m network:n power:p
+                                          appearance:[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua]
+                                               scale:2 outWidth:&fpsW];
+        assert(fpsIm && fpsW==148 && CGImageGetWidth(fpsIm)==fpsW*2);
+        CGImageRelease(fpsIm);
 #endif
     }
 }

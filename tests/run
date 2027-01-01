@@ -12,7 +12,7 @@ CC=${CC:-$(xcrun -f clang)}
 SDK=${SDK:-$(xcrun --show-sdk-path)}
 c=("$CC" -isysroot "$SDK" -mmacosx-version-min=14.0 -Wall -Wextra -Werror -I"$root/src")
 
-for test in format_test version_test sheng_test; do
+for test in format_test version_test sheng_test fps_test; do
     "${c[@]}" -std=c11 -fsanitize=address,undefined -fno-sanitize-recover=all "$root/tests/$test.c" -o "$out/$test"
     "$out/$test"
 done

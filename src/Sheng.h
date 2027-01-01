@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 // Read each diagnostic once per sample. Never execute shell commands from the app.
 #pragma once
+#include <errno.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -87,5 +89,67 @@ static inline int nuCoreSnapshot(const char *buf, double cores[8]) {
         p=end+1;
     }
     memcpy(cores,result,sizeof result);
+    return 1;
+}
+
+// Parse an unsigned 64-bit integer value for a whole key=value token on this line.
+// Returns 1 on success; 0 when missing, malformed, negative, or out of range.
+static inline int nuFieldU64(const char *line, const char *key, uint64_t *out) {
+    if (!line || !key || !*key || !out) return 0;
+    size_t len = strlen(key);
+    while (*line && *line != '\n' && *line != '\r') {
+        while (*line == ' ' || *line == '\t') ++line;
+        if (!*line || *line == '\n' || *line == '\r') break;
+        if (!strncmp(line, key, len)) {
+            const char *val = line + len;
+            if (*val < '0' || *val > '9') return 0;
+            char *end = NULL;
+            errno = 0;
+            unsigned long long v = strtoull(val, &end, 10);
+            if (errno != 0 || end == val ||
+                (*end && *end != ' ' && *end != '\t' && *end != '\r' && *end != '\n')) {
+                return 0;
+            }
+            *out = (uint64_t)v;
+            return 1;
+        }
+        line += strcspn(line, " \t\r\n");
+    }
+    return 0;
+}
+
+// Parse the monotonic swap-retire frame counter from kern.unixnu_disp_diag.
+static inline int nuSwapRetires(const char *buf, uint64_t *retires) {
+    return nuFieldU64(nuLine(buf, "[swap stats] "), "retires=", retires);
+}
+
+// Monotonic compositor frame-rate tracker backed by consecutive swap-retire counts.
+typedef struct {
+    int valid;
+    uint64_t prevRetires;
+    uint64_t prevNs;
+} NuFps;
+
+// Computes average frame rate (retires / second) over the monotonic interval since the previous sample.
+// First sample, non-positive dt, and counter rollback (which re-baselines) all report unavailable (0).
+static inline int nuFpsSample(NuFps *state, uint64_t retires, uint64_t nowNs, double *fps) {
+    if (!state || !fps) return 0;
+    if (!state->valid) {
+        state->prevRetires = retires;
+        state->prevNs = nowNs;
+        state->valid = 1;
+        return 0;
+    }
+    if (nowNs <= state->prevNs) return 0;
+    if (retires < state->prevRetires) {
+        state->prevRetires = retires;
+        state->prevNs = nowNs;
+        return 0;
+    }
+    uint64_t dRetires = retires - state->prevRetires;
+    uint64_t dNs = nowNs - state->prevNs;
+    state->prevRetires = retires;
+    state->prevNs = nowNs;
+    *fps = (double)dRetires * 1e9 / (double)dNs;
     return 1;
 }
