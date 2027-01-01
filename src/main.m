@@ -407,9 +407,7 @@ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
             [_metrics sampleDetails:need primaryInterface:NULL];
         if (prefs.flags[ErhaiFlagBarGPU]) _barRenderer.gpuBusy = diag.gpuBusyValid ? diag.gpuBusy : -1;
         if (prefs.flags[ErhaiFlagBarFPS]) {
-            _barRenderer.fps = diag.compositorFpsValid
-                ? (int)llround(isfinite(diag.compositorFps) && diag.compositorFps > 0.0 ? diag.compositorFps : 0.0)
-                : -1;
+            _barRenderer.fps = diag.compositorFpsValid ? erhai_clamp_fps(diag.compositorFps) : -1;
         }
     }
     NSString *sig = [_barRenderer signatureForPrefs:prefs cpu:_cpu memory:_mem network:_net power:_power];
@@ -534,6 +532,7 @@ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
 
 - (void)stopAllTimersAndPowerSources {
     [_popoverController resetPowerHistory];
+    [_metrics resetFps];
     [_launchOpenTimer invalidate];
     _launchOpenTimer = nil;
     [_idleTimer invalidate];

@@ -51,6 +51,6 @@ static void nuDetails(ErhaiPanelDetails *out, ErhaiDetail what, NuFps *fps) {
             out->compositorFps = rate;
         }
     } else if (fps) {
-        fps->valid = 0;
+        nuFpsReset(fps);
     }
 }

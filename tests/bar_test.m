@@ -64,6 +64,28 @@ int main(void) {
                                                scale:2 outWidth:&fpsW];
         assert(fpsIm && fpsW==148 && CGImageGetWidth(fpsIm)==fpsW*2);
         CGImageRelease(fpsIm);
+        // GPU and FPS together: all six columns. Then the FPS column alone.
+        f.flags[ErhaiFlagBarGPU]=YES;
+        p.online=YES;
+        CGFloat sixW=0;
+        CGImageRef sixIm=[r createBarCGImageForPrefs:f cpu:c memory:m network:n power:p
+                                          appearance:[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua]
+                                               scale:2 outWidth:&sixW];
+        assert(sixIm && sixW==178 && CGImageGetWidth(sixIm)==sixW*2);
+        CGImageRelease(sixIm);
+        ErhaiPrefs fpsOnly={.flags[ErhaiFlagBarFPS]=YES};
+        CGFloat onlyW=0;
+        CGImageRef onlyIm=[r createBarCGImageForPrefs:fpsOnly cpu:c memory:m network:n power:p
+                                             appearance:[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua]
+                                                  scale:2 outWidth:&onlyW];
+        assert(onlyIm && onlyW==30 && CGImageGetWidth(onlyIm)==onlyW*2);
+        CGImageRelease(onlyIm);
+        r.fps=-1;
+        CGImageRef noneIm=[r createBarCGImageForPrefs:fpsOnly cpu:c memory:m network:n power:p
+                                             appearance:[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua]
+                                                  scale:2 outWidth:&onlyW];
+        assert(noneIm && onlyW==30);
+        CGImageRelease(noneIm);
 #endif
     }
 }

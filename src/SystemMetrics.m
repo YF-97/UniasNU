@@ -548,6 +548,10 @@ static BOOL readLimit(ErhaiSource *source, double *value, NSUInteger index) {
     _displayRead = NO;
 }
 
+- (void)resetFps {
+    nuFpsReset(&_fps);
+}
+
 - (void)readDisplay {
     _displayRead = YES;
     _displayValid = NO;

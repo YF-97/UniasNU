@@ -124,32 +124,70 @@ static inline int nuSwapRetires(const char *buf, uint64_t *retires) {
 }
 
 // Monotonic compositor frame-rate tracker backed by consecutive swap-retire counts.
+// Besides the timer, a wake notice, a power event or a click can sample right after another sample: under 200 ms
+// one retire quantizes to hundreds of fps, so the last reading is repeated and the baseline stays. Over 30 s
+// (sleep, a closed panel) the retires belong to no refresh interval, so the tracker starts over.
+#define kNuFpsMinIntervalNs 200000000ULL
+#define kNuFpsMaxIntervalNs 30000000000ULL
+
 typedef struct {
     int valid;
+    int hasLast;
     uint64_t prevRetires;
     uint64_t prevNs;
+    double lastFps;
 } NuFps;
 
+// The next sample starts over: the display slept or the session locked in between.
+static inline void nuFpsReset(NuFps *state) {
+    if (!state) return;
+    state->valid = 0;
+    state->hasLast = 0;
+    state->prevRetires = 0;
+    state->prevNs = 0;
+    state->lastFps = 0.0;
+}
+
 // Computes average frame rate (retires / second) over the monotonic interval since the previous sample.
-// First sample, non-positive dt, and counter rollback (which re-baselines) all report unavailable (0).
+// The first sample, a counter rollback and a gap over kNuFpsMaxIntervalNs report unavailable (0) and re-baseline;
+// a non-positive dt reports unavailable and keeps the baseline. An interval under kNuFpsMinIntervalNs keeps the
+// baseline and repeats the previous valid reading, or reports unavailable when there is none.
 static inline int nuFpsSample(NuFps *state, uint64_t retires, uint64_t nowNs, double *fps) {
     if (!state || !fps) return 0;
     if (!state->valid) {
         state->prevRetires = retires;
         state->prevNs = nowNs;
         state->valid = 1;
+        state->hasLast = 0;
         return 0;
     }
     if (nowNs <= state->prevNs) return 0;
     if (retires < state->prevRetires) {
         state->prevRetires = retires;
         state->prevNs = nowNs;
+        state->hasLast = 0;
+        return 0;
+    }
+    uint64_t dNs = nowNs - state->prevNs;
+    if (dNs > kNuFpsMaxIntervalNs) {
+        state->prevRetires = retires;
+        state->prevNs = nowNs;
+        state->hasLast = 0;
+        return 0;
+    }
+    if (dNs < kNuFpsMinIntervalNs) {
+        if (state->hasLast) {
+            *fps = state->lastFps;
+            return 1;
+        }
         return 0;
     }
     uint64_t dRetires = retires - state->prevRetires;
-    uint64_t dNs = nowNs - state->prevNs;
+    double rate = (double)dRetires * 1e9 / (double)dNs;
     state->prevRetires = retires;
     state->prevNs = nowNs;
-    *fps = (double)dRetires * 1e9 / (double)dNs;
+    state->lastFps = rate;
+    state->hasLast = 1;
+    *fps = rate;
     return 1;
 }

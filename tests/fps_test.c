@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 #include "Sheng.h"
+#include "StatusFormat.h"
 #include <assert.h>
 #include <math.h>
 #include <stdint.h>
@@ -107,6 +108,59 @@ int main(void) {
     assert(nuFpsSample(&big, base, 1ULL * sec, &fps) == 0);
     assert(nuFpsSample(&big, base + 90ULL, 2ULL * sec, &fps) == 1);
     assert(approx(fps, 90.0));
+
+    // 10. Intervals shorter than 200 ms, as when a wake notice or a click samples right after a tick: the last
+    // valid reading is repeated and the baseline stays, so the next full window counts every retire once.
+    const uint64_t ms = 1000000ULL;
+    NuFps burst = {0};
+    assert(nuFpsSample(&burst, 1000ULL, 10ULL * sec, &fps) == 0);
+    assert(nuFpsSample(&burst, 1060ULL, 11ULL * sec, &fps) == 1);
+    assert(approx(fps, 60.0));
+    uint64_t baseRetires = burst.prevRetires, baseNs = burst.prevNs;
+    const uint64_t shortMs[] = { 5, 50, 199 };
+    for (unsigned i = 0; i < 3; ++i) {
+        // One retire 5 ms after the baseline alone would read 200 fps.
+        assert(nuFpsSample(&burst, 1061ULL, 11ULL * sec + shortMs[i] * ms, &fps) == 1);
+        assert(approx(fps, 60.0));
+        assert(burst.prevRetires == baseRetires && burst.prevNs == baseNs);
+    }
+    // Nothing to repeat yet (first sample, rollback, long gap): a short interval reports unavailable.
+    NuFps fresh = {0};
+    assert(nuFpsSample(&fresh, 1000ULL, 10ULL * sec, &fps) == 0);
+    assert(nuFpsSample(&fresh, 1001ULL, 10ULL * sec + 50ULL * ms, &fps) == 0);
+    assert(fresh.prevRetires == 1000ULL && fresh.prevNs == 10ULL * sec);
+    // The full 200 ms from the baseline: 2 retires -> 10 fps, and the baseline advances.
+    assert(nuFpsSample(&burst, 1062ULL, 11ULL * sec + kNuFpsMinIntervalNs, &fps) == 1);
+    assert(approx(fps, 10.0));
+    assert(burst.prevRetires == 1062ULL && burst.prevNs == 11ULL * sec + kNuFpsMinIntervalNs);
+
+    // 11. A gap over 30 s (sleep, a panel closed for minutes) starts over and drops the repeated reading.
+    NuFps gap = {0};
+    uint64_t t0 = 10ULL * sec;
+    assert(nuFpsSample(&gap, 1000ULL, t0, &fps) == 0);
+    assert(nuFpsSample(&gap, 1060ULL, t0 + kNuFpsMaxIntervalNs, &fps) == 1);
+    assert(approx(fps, 2.0));
+    uint64_t t1 = t0 + 2 * kNuFpsMaxIntervalNs + 1ULL;
+    assert(nuFpsSample(&gap, 1061ULL, t1, &fps) == 0);
+    assert(gap.prevRetires == 1061ULL && gap.prevNs == t1 && !gap.hasLast);
+    // The stale 2 fps is not repeated on a short interval; the next full second reads normally.
+    assert(nuFpsSample(&gap, 1062ULL, t1 + 50ULL * ms, &fps) == 0);
+    assert(gap.prevRetires == 1061ULL && gap.prevNs == t1);
+    assert(nuFpsSample(&gap, 1121ULL, t1 + sec, &fps) == 1);
+    assert(approx(fps, 60.0));
+
+    // 12. nuFpsReset, the collector's resetFps (display sleep, lock): the next sample starts over.
+    nuFpsReset(&gap);
+    assert(!gap.valid && !gap.hasLast);
+    assert(nuFpsSample(&gap, 5000ULL, t1 + 2ULL * sec, &fps) == 0);
+    assert(gap.prevRetires == 5000ULL && gap.prevNs == t1 + 2ULL * sec);
+    nuFpsReset(NULL);
+
+    // 13. The displayed frame rate is a whole number in [0, INT_MAX]; no overflow at any magnitude.
+    assert(erhai_clamp_fps(NAN) == 0 && erhai_clamp_fps(INFINITY) == 0 && erhai_clamp_fps(-1.0) == 0);
+    assert(erhai_clamp_fps(0.0) == 0 && erhai_clamp_fps(0.4) == 0 && erhai_clamp_fps(0.5) == 1);
+    assert(erhai_clamp_fps(119.5) == 120 && erhai_clamp_fps(1e9) == 1000000000);
+    assert(erhai_clamp_fps(2147483646.6) == INT_MAX && erhai_clamp_fps(1e300) == INT_MAX);
 
     // NULL safety.
     assert(nuFpsSample(NULL, 10ULL, 1ULL * sec, &fps) == 0);

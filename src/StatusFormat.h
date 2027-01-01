@@ -4,6 +4,7 @@
 #ifndef ERHAI_MENUBAR_STATUS_FORMAT_H
 #define ERHAI_MENUBAR_STATUS_FORMAT_H
 
+#include <limits.h>
 #include <math.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -257,6 +258,13 @@ static inline const char *erhai_format_watts(double watts, char *buf, size_t cap
     return buf;
 }
 
+/* A frame rate as a whole number for display, in [0, INT_MAX]; rounding never overflows the int. */
+static inline int erhai_clamp_fps(double fps) {
+    if (!isfinite(fps) || fps <= 0.0) return 0;
+    if (fps >= (double)INT_MAX) return INT_MAX;
+    return (int)llround(fps);
+}
+
 #ifdef __OBJC__
 #import <Foundation/Foundation.h>
 
@@ -354,7 +362,7 @@ static inline NSString *ErhaiHz(double hz) {
 }
 
 static inline NSString *ErhaiFps(double fps) {
-    return [NSString stringWithFormat:@"%lld fps", isfinite(fps) && fps > 0.0 ? llround(fps) : 0LL];
+    return [NSString stringWithFormat:@"%d fps", erhai_clamp_fps(fps)];
 }
 
 static inline NSString *ErhaiResolution(uint32_t width, uint32_t height) {

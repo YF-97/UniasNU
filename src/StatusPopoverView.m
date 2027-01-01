@@ -1450,7 +1450,7 @@ static void erhaiSampleTopProcesses(NSMutableDictionary<NSNumber *, NSNumber *> 
     }
 }
 
-#pragma mark - Compact Hardware 2x2 Grid
+#pragma mark - Compact Hardware 1-2-1 Grid
 
 @interface ErhaiHwGridView : NSView
 - (void)setDisplayKey:(NSString *)dk val:(NSString *)dv

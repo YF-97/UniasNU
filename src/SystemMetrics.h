@@ -184,6 +184,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (ErhaiPowerSample)readPowerFull:(BOOL)full;
 // The display mode is read again after the screen parameters change.
 - (void)displayChanged;
+// Forgets the compositor FPS baseline and last reading, so the first sample after sleep or screen off starts over.
+- (void)resetFps;
 
 @end
 
